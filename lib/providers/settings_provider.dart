@@ -3,230 +3,313 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum DecoderType { hardware, software, auto }
 
-enum AspectRatio { fitScreen, fillScreen, ratio16x9, ratio4x3, ratio21x9 }
+/// Video zoom mode (Fit / Crop / Stretch / 100%).
+enum VideoZoom { fit, crop, stretch, original }
+
+/// Forced aspect ratio (Auto / 16:9 / 4:3 / 21:9 / 1:1).
+enum VideoAspect { auto, r16x9, r4x3, r21x9, r1x1 }
 
 enum SubtitleSize { small, medium, large, extraLarge }
 
+extension VideoZoomLabel on VideoZoom {
+  String get label => switch (this) {
+    VideoZoom.fit => 'Fit',
+    VideoZoom.crop => 'Crop',
+    VideoZoom.stretch => 'Stretch',
+    VideoZoom.original => '100%',
+  };
+}
+
+extension VideoAspectLabel on VideoAspect {
+  String get label => switch (this) {
+    VideoAspect.auto => 'Auto',
+    VideoAspect.r16x9 => '16:9',
+    VideoAspect.r4x3 => '4:3',
+    VideoAspect.r21x9 => '21:9',
+    VideoAspect.r1x1 => '1:1',
+  };
+
+  double? get ratio => switch (this) {
+    VideoAspect.auto => null,
+    VideoAspect.r16x9 => 16 / 9,
+    VideoAspect.r4x3 => 4 / 3,
+    VideoAspect.r21x9 => 21 / 9,
+    VideoAspect.r1x1 => 1.0,
+  };
+}
+
+extension SubtitleSizeLabel on SubtitleSize {
+  String get label => switch (this) {
+    SubtitleSize.small => 'Small',
+    SubtitleSize.medium => 'Medium',
+    SubtitleSize.large => 'Large',
+    SubtitleSize.extraLarge => 'Extra large',
+  };
+
+  double get fontSize => switch (this) {
+    SubtitleSize.small => 32,
+    SubtitleSize.medium => 42,
+    SubtitleSize.large => 54,
+    SubtitleSize.extraLarge => 66,
+  };
+}
+
+/// Language name -> ISO codes used by media tracks. 'Auto' = no preference.
+const Map<String, List<String>> kLanguages = {
+  'Auto': [],
+  'English': ['en', 'eng'],
+  'Bengali': ['bn', 'ben'],
+  'Hindi': ['hi', 'hin'],
+  'Spanish': ['es', 'spa'],
+  'French': ['fr', 'fre', 'fra'],
+  'German': ['de', 'ger', 'deu'],
+  'Arabic': ['ar', 'ara'],
+  'Japanese': ['ja', 'jpn'],
+  'Korean': ['ko', 'kor'],
+  'Chinese': ['zh', 'chi', 'zho'],
+};
+
+T _enumAt<T>(List<T> values, int? index, T fallback) {
+  if (index == null || index < 0 || index >= values.length) return fallback;
+  return values[index];
+}
+
 class PlayerSettings {
   final DecoderType decoder;
-  final AspectRatio aspectRatio;
+  final VideoZoom videoZoom;
+  final VideoAspect videoAspect;
   final double playbackSpeed;
-  final bool hardwareAcceleration;
-  final bool gesturesEnabled;
+  final bool holdFor2x;
   final bool doubleTapSeek;
   final int seekDuration;
   final bool autoPlayNext;
-  final bool loopPlayback;
-  final bool shufflePlayback;
-  final SubtitleSize subtitleSize;
-  final String subtitleEncoding;
-  final bool subtitleBold;
-  final int subtitleDelay;
-  final double subtitleTextScale;
   final bool backgroundPlay;
-  final bool screenOffAudio;
   final bool rememberPosition;
-  final double audioBoost;
-  final int audioDelay;
-  final bool equalizer;
-  final bool showThumbnailOnSeek;
   final bool lockOrientation;
 
+  // Audio & subtitles
+  final String preferredAudioLanguage;
+  final bool swAudioDecoder;
+  final bool subtitlesOnline;
+  final String subtitleLanguage;
+  final int subtitleDelay; // milliseconds
+  final SubtitleSize subtitleSize;
+  final bool subtitleBold;
+  final bool showSidePanel;
+
+  // Gestures
+  final bool gestureBrightness;
+  final bool gestureVolume;
+  final bool gestureSeek;
+  final bool gestureSpeed;
+  final bool gestureZoom;
+
   const PlayerSettings({
-    this.decoder = DecoderType.auto,
-    this.aspectRatio = AspectRatio.fitScreen,
+    this.decoder = DecoderType.hardware,
+    this.videoZoom = VideoZoom.fit,
+    this.videoAspect = VideoAspect.auto,
     this.playbackSpeed = 1.0,
-    this.hardwareAcceleration = true,
-    this.gesturesEnabled = true,
+    this.holdFor2x = true,
     this.doubleTapSeek = true,
     this.seekDuration = 10,
     this.autoPlayNext = true,
-    this.loopPlayback = false,
-    this.shufflePlayback = false,
-    this.subtitleSize = SubtitleSize.medium,
-    this.subtitleEncoding = 'UTF-8',
-    this.subtitleBold = false,
-    this.subtitleDelay = 0,
-    this.subtitleTextScale = 1.0,
     this.backgroundPlay = false,
-    this.screenOffAudio = false,
     this.rememberPosition = true,
-    this.audioBoost = 1.0,
-    this.audioDelay = 0,
-    this.equalizer = false,
-    this.showThumbnailOnSeek = true,
     this.lockOrientation = false,
+    this.preferredAudioLanguage = 'English',
+    this.swAudioDecoder = false,
+    this.subtitlesOnline = true,
+    this.subtitleLanguage = 'English',
+    this.subtitleDelay = 0,
+    this.subtitleSize = SubtitleSize.medium,
+    this.subtitleBold = false,
+    this.showSidePanel = true,
+    this.gestureBrightness = true,
+    this.gestureVolume = true,
+    this.gestureSeek = true,
+    this.gestureSpeed = true,
+    this.gestureZoom = true,
   });
+
+  bool get hardwareDecoder => decoder != DecoderType.software;
 
   PlayerSettings copyWith({
     DecoderType? decoder,
-    AspectRatio? aspectRatio,
+    VideoZoom? videoZoom,
+    VideoAspect? videoAspect,
     double? playbackSpeed,
-    bool? hardwareAcceleration,
-    bool? gesturesEnabled,
+    bool? holdFor2x,
     bool? doubleTapSeek,
     int? seekDuration,
     bool? autoPlayNext,
-    bool? loopPlayback,
-    bool? shufflePlayback,
-    SubtitleSize? subtitleSize,
-    String? subtitleEncoding,
-    bool? subtitleBold,
-    int? subtitleDelay,
-    double? subtitleTextScale,
     bool? backgroundPlay,
-    bool? screenOffAudio,
     bool? rememberPosition,
-    double? audioBoost,
-    int? audioDelay,
-    bool? equalizer,
-    bool? showThumbnailOnSeek,
     bool? lockOrientation,
+    String? preferredAudioLanguage,
+    bool? swAudioDecoder,
+    bool? subtitlesOnline,
+    String? subtitleLanguage,
+    int? subtitleDelay,
+    SubtitleSize? subtitleSize,
+    bool? subtitleBold,
+    bool? showSidePanel,
+    bool? gestureBrightness,
+    bool? gestureVolume,
+    bool? gestureSeek,
+    bool? gestureSpeed,
+    bool? gestureZoom,
   }) {
     return PlayerSettings(
       decoder: decoder ?? this.decoder,
-      aspectRatio: aspectRatio ?? this.aspectRatio,
+      videoZoom: videoZoom ?? this.videoZoom,
+      videoAspect: videoAspect ?? this.videoAspect,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
-      hardwareAcceleration: hardwareAcceleration ?? this.hardwareAcceleration,
-      gesturesEnabled: gesturesEnabled ?? this.gesturesEnabled,
+      holdFor2x: holdFor2x ?? this.holdFor2x,
       doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
       seekDuration: seekDuration ?? this.seekDuration,
       autoPlayNext: autoPlayNext ?? this.autoPlayNext,
-      loopPlayback: loopPlayback ?? this.loopPlayback,
-      shufflePlayback: shufflePlayback ?? this.shufflePlayback,
-      subtitleSize: subtitleSize ?? this.subtitleSize,
-      subtitleEncoding: subtitleEncoding ?? this.subtitleEncoding,
-      subtitleBold: subtitleBold ?? this.subtitleBold,
-      subtitleDelay: subtitleDelay ?? this.subtitleDelay,
-      subtitleTextScale: subtitleTextScale ?? this.subtitleTextScale,
       backgroundPlay: backgroundPlay ?? this.backgroundPlay,
-      screenOffAudio: screenOffAudio ?? this.screenOffAudio,
       rememberPosition: rememberPosition ?? this.rememberPosition,
-      audioBoost: audioBoost ?? this.audioBoost,
-      audioDelay: audioDelay ?? this.audioDelay,
-      equalizer: equalizer ?? this.equalizer,
-      showThumbnailOnSeek: showThumbnailOnSeek ?? this.showThumbnailOnSeek,
       lockOrientation: lockOrientation ?? this.lockOrientation,
+      preferredAudioLanguage:
+          preferredAudioLanguage ?? this.preferredAudioLanguage,
+      swAudioDecoder: swAudioDecoder ?? this.swAudioDecoder,
+      subtitlesOnline: subtitlesOnline ?? this.subtitlesOnline,
+      subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
+      subtitleDelay: subtitleDelay ?? this.subtitleDelay,
+      subtitleSize: subtitleSize ?? this.subtitleSize,
+      subtitleBold: subtitleBold ?? this.subtitleBold,
+      showSidePanel: showSidePanel ?? this.showSidePanel,
+      gestureBrightness: gestureBrightness ?? this.gestureBrightness,
+      gestureVolume: gestureVolume ?? this.gestureVolume,
+      gestureSeek: gestureSeek ?? this.gestureSeek,
+      gestureSpeed: gestureSpeed ?? this.gestureSpeed,
+      gestureZoom: gestureZoom ?? this.gestureZoom,
     );
   }
 }
 
 class SettingsProvider extends ChangeNotifier {
   PlayerSettings _settings = const PlayerSettings();
+  List<String> _recentLinks = [];
+  bool _gestureGuideSeen = false;
 
   PlayerSettings get settings => _settings;
+  List<String> get recentLinks => List.unmodifiable(_recentLinks);
+  bool get gestureGuideSeen => _gestureGuideSeen;
 
   SettingsProvider() {
-    _loadSettings();
+    _load();
   }
 
-  Future<void> _loadSettings() async {
+  Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    const d = PlayerSettings();
     _settings = PlayerSettings(
-      decoder: DecoderType.values[prefs.getInt('decoder') ?? 2],
-      aspectRatio: AspectRatio.values[prefs.getInt('aspect_ratio') ?? 0],
-      playbackSpeed: prefs.getDouble('playback_speed') ?? 1.0,
-      hardwareAcceleration: prefs.getBool('hw_accel') ?? true,
-      gesturesEnabled: prefs.getBool('gestures') ?? true,
-      doubleTapSeek: prefs.getBool('double_tap_seek') ?? true,
-      seekDuration: prefs.getInt('seek_duration') ?? 10,
-      autoPlayNext: prefs.getBool('auto_play_next') ?? true,
-      loopPlayback: prefs.getBool('loop') ?? false,
-      shufflePlayback: prefs.getBool('shuffle') ?? false,
-      subtitleSize:
-          SubtitleSize.values[prefs.getInt('subtitle_size') ?? 1],
-      subtitleEncoding: prefs.getString('subtitle_encoding') ?? 'UTF-8',
-      subtitleBold: prefs.getBool('subtitle_bold') ?? false,
-      subtitleDelay: prefs.getInt('subtitle_delay') ?? 0,
-      subtitleTextScale: prefs.getDouble('subtitle_scale') ?? 1.0,
-      backgroundPlay: prefs.getBool('background_play') ?? false,
-      screenOffAudio: prefs.getBool('screen_off_audio') ?? false,
-      rememberPosition: prefs.getBool('remember_pos') ?? true,
-      audioBoost: prefs.getDouble('audio_boost') ?? 1.0,
-      audioDelay: prefs.getInt('audio_delay') ?? 0,
-      equalizer: prefs.getBool('equalizer') ?? false,
-      showThumbnailOnSeek: prefs.getBool('seek_thumbnail') ?? true,
-      lockOrientation: prefs.getBool('lock_orientation') ?? false,
+      decoder: _enumAt(DecoderType.values, prefs.getInt('decoder'), d.decoder),
+      videoZoom: _enumAt(
+        VideoZoom.values,
+        prefs.getInt('video_zoom'),
+        d.videoZoom,
+      ),
+      videoAspect: _enumAt(
+        VideoAspect.values,
+        prefs.getInt('video_aspect'),
+        d.videoAspect,
+      ),
+      playbackSpeed: prefs.getDouble('playback_speed') ?? d.playbackSpeed,
+      holdFor2x: prefs.getBool('hold_for_2x') ?? d.holdFor2x,
+      doubleTapSeek: prefs.getBool('double_tap_seek') ?? d.doubleTapSeek,
+      seekDuration: prefs.getInt('seek_duration') ?? d.seekDuration,
+      autoPlayNext: prefs.getBool('auto_play_next') ?? d.autoPlayNext,
+      backgroundPlay: prefs.getBool('background_play') ?? d.backgroundPlay,
+      rememberPosition: prefs.getBool('remember_pos') ?? d.rememberPosition,
+      lockOrientation: prefs.getBool('lock_orientation') ?? d.lockOrientation,
+      preferredAudioLanguage:
+          prefs.getString('audio_language') ?? d.preferredAudioLanguage,
+      swAudioDecoder: prefs.getBool('sw_audio_decoder') ?? d.swAudioDecoder,
+      subtitlesOnline: prefs.getBool('subtitles_online') ?? d.subtitlesOnline,
+      subtitleLanguage:
+          prefs.getString('subtitle_language') ?? d.subtitleLanguage,
+      subtitleDelay: prefs.getInt('subtitle_delay') ?? d.subtitleDelay,
+      subtitleSize: _enumAt(
+        SubtitleSize.values,
+        prefs.getInt('subtitle_size'),
+        d.subtitleSize,
+      ),
+      subtitleBold: prefs.getBool('subtitle_bold') ?? d.subtitleBold,
+      showSidePanel: prefs.getBool('show_side_panel') ?? d.showSidePanel,
+      gestureBrightness:
+          prefs.getBool('gesture_brightness') ?? d.gestureBrightness,
+      gestureVolume: prefs.getBool('gesture_volume') ?? d.gestureVolume,
+      gestureSeek: prefs.getBool('gesture_seek') ?? d.gestureSeek,
+      gestureSpeed: prefs.getBool('gesture_speed') ?? d.gestureSpeed,
+      gestureZoom: prefs.getBool('gesture_zoom') ?? d.gestureZoom,
     );
+    _recentLinks = prefs.getStringList('recent_network_links') ?? [];
+    _gestureGuideSeen = prefs.getBool('gesture_guide_seen') ?? false;
     notifyListeners();
   }
 
-  Future<void> update(PlayerSettings updated) async {
-    _settings = updated;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('decoder', updated.decoder.index);
-    await prefs.setInt('aspect_ratio', updated.aspectRatio.index);
-    await prefs.setDouble('playback_speed', updated.playbackSpeed);
-    await prefs.setBool('hw_accel', updated.hardwareAcceleration);
-    await prefs.setBool('gestures', updated.gesturesEnabled);
-    await prefs.setBool('double_tap_seek', updated.doubleTapSeek);
-    await prefs.setInt('seek_duration', updated.seekDuration);
-    await prefs.setBool('auto_play_next', updated.autoPlayNext);
-    await prefs.setBool('loop', updated.loopPlayback);
-    await prefs.setBool('shuffle', updated.shufflePlayback);
-    await prefs.setInt('subtitle_size', updated.subtitleSize.index);
-    await prefs.setString('subtitle_encoding', updated.subtitleEncoding);
-    await prefs.setBool('subtitle_bold', updated.subtitleBold);
-    await prefs.setInt('subtitle_delay', updated.subtitleDelay);
-    await prefs.setDouble('subtitle_scale', updated.subtitleTextScale);
-    await prefs.setBool('background_play', updated.backgroundPlay);
-    await prefs.setBool('screen_off_audio', updated.screenOffAudio);
-    await prefs.setBool('remember_pos', updated.rememberPosition);
-    await prefs.setDouble('audio_boost', updated.audioBoost);
-    await prefs.setInt('audio_delay', updated.audioDelay);
-    await prefs.setBool('equalizer', updated.equalizer);
-    await prefs.setBool('seek_thumbnail', updated.showThumbnailOnSeek);
-    await prefs.setBool('lock_orientation', updated.lockOrientation);
+  Future<void> update(PlayerSettings s) async {
+    _settings = s;
     notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('decoder', s.decoder.index);
+    await prefs.setInt('video_zoom', s.videoZoom.index);
+    await prefs.setInt('video_aspect', s.videoAspect.index);
+    await prefs.setDouble('playback_speed', s.playbackSpeed);
+    await prefs.setBool('hold_for_2x', s.holdFor2x);
+    await prefs.setBool('double_tap_seek', s.doubleTapSeek);
+    await prefs.setInt('seek_duration', s.seekDuration);
+    await prefs.setBool('auto_play_next', s.autoPlayNext);
+    await prefs.setBool('background_play', s.backgroundPlay);
+    await prefs.setBool('remember_pos', s.rememberPosition);
+    await prefs.setBool('lock_orientation', s.lockOrientation);
+    await prefs.setString('audio_language', s.preferredAudioLanguage);
+    await prefs.setBool('sw_audio_decoder', s.swAudioDecoder);
+    await prefs.setBool('subtitles_online', s.subtitlesOnline);
+    await prefs.setString('subtitle_language', s.subtitleLanguage);
+    await prefs.setInt('subtitle_delay', s.subtitleDelay);
+    await prefs.setInt('subtitle_size', s.subtitleSize.index);
+    await prefs.setBool('subtitle_bold', s.subtitleBold);
+    await prefs.setBool('show_side_panel', s.showSidePanel);
+    await prefs.setBool('gesture_brightness', s.gestureBrightness);
+    await prefs.setBool('gesture_volume', s.gestureVolume);
+    await prefs.setBool('gesture_seek', s.gestureSeek);
+    await prefs.setBool('gesture_speed', s.gestureSpeed);
+    await prefs.setBool('gesture_zoom', s.gestureZoom);
   }
 
-  // Saved network streams
-  List<Map<String, String>> _savedStreams = [];
-  List<Map<String, String>> get savedStreams => _savedStreams;
+  // ── Network links (shared by Network tab and Settings › Network streams)
+  Future<void> addRecentLink(String url) async {
+    _recentLinks = [
+      url,
+      ..._recentLinks.where((e) => e != url),
+    ].take(20).toList();
+    await _persistLinks();
+  }
 
-  Future<void> loadSavedStreams() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getStringList('saved_streams') ?? [];
-    _savedStreams = raw.map((s) {
-      final parts = s.split('|||');
-      return {'name': parts[0], 'url': parts[1]};
-    }).toList();
+  Future<void> removeRecentLink(String url) async {
+    _recentLinks = _recentLinks.where((e) => e != url).toList();
+    await _persistLinks();
+  }
+
+  Future<void> clearRecentLinks() async {
+    _recentLinks = [];
+    await _persistLinks();
+  }
+
+  Future<void> _persistLinks() async {
     notifyListeners();
-  }
-
-  Future<void> addStream(String name, String url) async {
-    _savedStreams.add({'name': name, 'url': url});
-    await _persistStreams();
-  }
-
-  Future<void> removeStream(int index) async {
-    _savedStreams.removeAt(index);
-    await _persistStreams();
-  }
-
-  Future<void> _persistStreams() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      'saved_streams',
-      _savedStreams.map((s) => '${s['name']}|||${s['url']}').toList(),
-    );
-    notifyListeners();
+    await prefs.setStringList('recent_network_links', _recentLinks);
   }
 
-  // Resume positions
-  Map<String, int> _resumePositions = {};
-
-  Future<void> savePosition(String path, int milliseconds) async {
-    _resumePositions[path] = milliseconds;
+  Future<void> markGestureGuideSeen() async {
+    if (_gestureGuideSeen) return;
+    _gestureGuideSeen = true;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('pos_${path.hashCode}', milliseconds);
-  }
-
-  Future<int> getPosition(String path) async {
-    if (_resumePositions.containsKey(path)) {
-      return _resumePositions[path]!;
-    }
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt('pos_${path.hashCode}') ?? 0;
+    await prefs.setBool('gesture_guide_seen', true);
   }
 }

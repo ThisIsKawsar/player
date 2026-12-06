@@ -75,36 +75,36 @@ class MediaItem {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'path': path,
-        'type': type.name,
-        'duration': duration?.inMilliseconds,
-        'fileSize': fileSize,
-        'thumbnailPath': thumbnailPath,
-        'lastModified': lastModified?.toIso8601String(),
-        'artist': artist,
-        'album': album,
-        'mimeType': mimeType,
-      };
+    'id': id,
+    'title': title,
+    'path': path,
+    'type': type.name,
+    'duration': duration?.inMilliseconds,
+    'fileSize': fileSize,
+    'thumbnailPath': thumbnailPath,
+    'lastModified': lastModified?.toIso8601String(),
+    'artist': artist,
+    'album': album,
+    'mimeType': mimeType,
+  };
 
   factory MediaItem.fromJson(Map<String, dynamic> json) => MediaItem(
-        id: json['id'],
-        title: json['title'],
-        path: json['path'],
-        type: MediaType.values.firstWhere((e) => e.name == json['type']),
-        duration: json['duration'] != null
-            ? Duration(milliseconds: json['duration'])
-            : null,
-        fileSize: json['fileSize'],
-        thumbnailPath: json['thumbnailPath'],
-        lastModified: json['lastModified'] != null
-            ? DateTime.parse(json['lastModified'])
-            : null,
-        artist: json['artist'],
-        album: json['album'],
-        mimeType: json['mimeType'],
-      );
+    id: json['id'],
+    title: json['title'],
+    path: json['path'],
+    type: MediaType.values.firstWhere((e) => e.name == json['type']),
+    duration: json['duration'] != null
+        ? Duration(milliseconds: json['duration'])
+        : null,
+    fileSize: json['fileSize'],
+    thumbnailPath: json['thumbnailPath'],
+    lastModified: json['lastModified'] != null
+        ? DateTime.parse(json['lastModified'])
+        : null,
+    artist: json['artist'],
+    album: json['album'],
+    mimeType: json['mimeType'],
+  );
 }
 
 class Playlist {
@@ -130,42 +130,16 @@ class Playlist {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'items': items.map((i) => i.toJson()).toList(),
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'name': name,
+    'items': items.map((i) => i.toJson()).toList(),
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory Playlist.fromJson(Map<String, dynamic> json) => Playlist(
-        id: json['id'],
-        name: json['name'],
-        items: (json['items'] as List)
-            .map((i) => MediaItem.fromJson(i))
-            .toList(),
-        createdAt: DateTime.parse(json['createdAt']),
-      );
-}
-
-class SubtitleTrack {
-  final int index;
-  final String language;
-  final String title;
-
-  const SubtitleTrack({
-    required this.index,
-    required this.language,
-    required this.title,
-  });
-}
-
-class AudioTrack {
-  final int index;
-  final String language;
-  final String title;
-
-  const AudioTrack({
-    required this.index,
-    required this.language,
-    required this.title,
-  });
+    id: json['id'],
+    name: json['name'],
+    items: (json['items'] as List).map((i) => MediaItem.fromJson(i)).toList(),
+    createdAt: DateTime.parse(json['createdAt']),
+  );
 }

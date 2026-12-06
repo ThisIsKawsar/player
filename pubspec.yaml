@@ -1,5 +1,5 @@
 name: player
-description: "Encore - Advanced Media Player"
+description: "Playora - Play anything. Simply."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -23,6 +23,8 @@ dependencies:
   permission_handler: ^11.3.1
   photo_manager: ^3.3.0
   receive_sharing_intent: ^1.8.0
+  share_plus: ^10.1.4
+  url_launcher: ^6.3.1
 
   # State Management
   provider: ^6.1.2
@@ -67,11 +69,10 @@ flutter_launcher_icons:
   ios: true
   image_path: "assets/icons/app_icon.png"
   min_sdk_android: 21
-  adaptive_icon_background: "#1565C0"
+  adaptive_icon_background: "#16A34A"
   adaptive_icon_foreground: "assets/icons/app_icon.png"
 
 flutter:
   uses-material-design: true
   assets:
     - assets/icons/
-    - assets/images/

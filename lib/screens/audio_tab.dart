@@ -20,7 +20,11 @@ class AudioTab extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.folder_off_rounded, size: 72, color: Colors.red),
+                const Icon(
+                  Icons.folder_off_rounded,
+                  size: 72,
+                  color: Colors.red,
+                ),
                 const SizedBox(height: 16),
                 const Text('Storage Permission Denied'),
                 const SizedBox(height: 16),
@@ -46,13 +50,18 @@ class AudioTab extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.audio_file_outlined, size: 72, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.25)),
+          Icon(
+            Icons.audio_file_outlined,
+            size: 72,
+            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.25),
+          ),
           const SizedBox(height: 16),
-          Text('No audio files found',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
+          Text(
+            'No audio files found',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
+            ),
+          ),
           const SizedBox(height: 24),
           FilledButton.icon(
             onPressed: lib.scanDevice,
@@ -79,9 +88,11 @@ class _AudioListState extends State<_AudioList> {
 
   Map<String, List<MediaItem>> get _grouped {
     final list = List<MediaItem>.from(widget.audios);
-    list.sort((a, b) => _sortBy == 'name'
-        ? a.title.compareTo(b.title)
-        : (b.fileSize ?? 0).compareTo(a.fileSize ?? 0));
+    list.sort(
+      (a, b) => _sortBy == 'name'
+          ? a.title.compareTo(b.title)
+          : (b.fileSize ?? 0).compareTo(a.fileSize ?? 0),
+    );
 
     if (_groupBy == 'artist') {
       final map = <String, List<MediaItem>>{};
@@ -115,12 +126,20 @@ class _AudioListState extends State<_AudioList> {
                 initiallyExpanded: grouped.length == 1,
                 title: Row(
                   children: [
-                    Text(entry.key,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    Text(
+                      entry.key,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                     const SizedBox(width: 8),
-                    Text('${entry.value.length}',
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4), fontSize: 12)),
+                    Text(
+                      '${entry.value.length}',
+                      style: TextStyle(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withOpacity(0.4),
+                        fontSize: 12,
+                      ),
+                    ),
                   ],
                 ),
                 children: entry.value.asMap().entries.map((e) {
@@ -132,7 +151,9 @@ class _AudioListState extends State<_AudioList> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.primary.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Icon(

@@ -1,105 +1,124 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../providers/player_provider.dart';
-import '../providers/settings_provider.dart';
 
+import '../providers/player_provider.dart';
+import 'playora_ui.dart';
+
+/// Player overlay (design 05). Empty areas are transparent to touches so the
+/// gesture layer underneath keeps working while controls are visible.
 class PlayerControls extends StatefulWidget {
-  final VoidCallback onToggleControls;
+  final bool isFullscreen;
+  final VoidCallback onBack;
   final VoidCallback onLock;
-  final VoidCallback onPickSubtitle;
-  final VoidCallback onPickFile;
+  final VoidCallback onToggleRotate;
+  final VoidCallback onToggleFullscreen;
+  final VoidCallback onOpenMenu;
+  final VoidCallback onOpenDisplay;
+  final VoidCallback onOpenDecoder;
+  final VoidCallback onOpenSpeed;
+  final VoidCallback onOpenSubtitles;
+  final VoidCallback onOpenAudio;
+  final VoidCallback onInteraction;
 
   const PlayerControls({
     super.key,
-    required this.onToggleControls,
+    required this.isFullscreen,
+    required this.onBack,
     required this.onLock,
-    required this.onPickSubtitle,
-    required this.onPickFile,
+    required this.onToggleRotate,
+    required this.onToggleFullscreen,
+    required this.onOpenMenu,
+    required this.onOpenDisplay,
+    required this.onOpenDecoder,
+    required this.onOpenSpeed,
+    required this.onOpenSubtitles,
+    required this.onOpenAudio,
+    required this.onInteraction,
   });
 
   @override
   State<PlayerControls> createState() => _PlayerControlsState();
 }
 
-class _PlayerControlsState extends State<PlayerControls>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _fadeCtrl;
-  late Animation<double> _fadeAnim;
-  bool _isFullscreen = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _fadeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
-    _fadeAnim = CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeInOut);
-    _fadeCtrl.forward();
-  }
-
-  @override
-  void dispose() {
-    _fadeCtrl.dispose();
-    super.dispose();
-  }
-
-  void _toggleFullscreen() {
-    setState(() => _isFullscreen = !_isFullscreen);
-    if (_isFullscreen) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
-  }
+class _PlayerControlsState extends State<PlayerControls> {
+  double? _dragValue;
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _fadeAnim,
-      child: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xD0000000),
-              Colors.transparent,
-              Colors.transparent,
-              Color(0xD0000000),
-            ],
-            stops: [0.0, 0.25, 0.72, 1.0],
+    final player = context.watch<PlayerProvider>();
+    return Listener(
+      onPointerDown: (_) => widget.onInteraction(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xB0000000),
+                    Colors.transparent,
+                    Colors.transparent,
+                    Color(0xC0000000),
+                  ],
+                  stops: [0.0, 0.22, 0.68, 1.0],
+                ),
+              ),
+            ),
           ),
-        ),
-        child: Column(
-          children: [
-            _buildTopBar(context),
-            const Spacer(),
-            _buildCenterControls(context),
-            const Spacer(),
-            _buildBottomBar(context),
-          ],
-        ),
+          SafeArea(
+            child: Column(
+              children: [
+                _topBar(player),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      // Rotation toggle (left, like design)
+                      Align(
+                        alignment: const Alignment(-1, 0.45),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: _RoundButton(
+                            icon: player.autoRotate
+                                ? Icons.screen_rotation_rounded
+                                : Icons.screen_lock_rotation_rounded,
+                            tooltip: player.autoRotate
+                                ? 'Lock rotation'
+                                : 'Auto-rotate',
+                            onTap: widget.onToggleRotate,
+                          ),
+                        ),
+                      ),
+                      if (player.sidePanel)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 12),
+                            child: _sidePanel(player),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                _bottomBar(player),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  // ── Top bar ─────────────────────────────────────────────────────────
-  Widget _buildTopBar(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
+  Widget _topBar(PlayerProvider player) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: Row(
         children: [
           IconButton(
             icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-            onPressed: () => Navigator.pop(context),
+            onPressed: widget.onBack,
           ),
           Expanded(
             child: Text(
@@ -108,372 +127,274 @@ class _PlayerControlsState extends State<PlayerControls>
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 15,
+                fontSize: 16,
                 fontWeight: FontWeight.w600,
                 shadows: [Shadow(blurRadius: 4)],
               ),
             ),
           ),
-          // Lock button
-          IconButton(
-            icon: const Icon(Icons.lock_outline_rounded, color: Colors.white),
-            onPressed: widget.onLock,
-            tooltip: 'Lock screen',
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: widget.onOpenDecoder,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.white, width: 1.4),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                player.isHardwareDecoder ? 'HW' : 'SW',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
           ),
-          // Subtitles
           IconButton(
-            icon: const Icon(Icons.subtitles_outlined, color: Colors.white),
-            onPressed: widget.onPickSubtitle,
-            tooltip: 'Subtitles',
+            tooltip: 'Display',
+            icon: const Icon(
+              Icons.desktop_windows_outlined,
+              color: Colors.white,
+              size: 22,
+            ),
+            onPressed: widget.onOpenDisplay,
           ),
-          // More options
-          _buildMoreMenu(context, player),
+          IconButton(
+            tooltip: 'Player options',
+            icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+            onPressed: widget.onOpenMenu,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildMoreMenu(BuildContext context, PlayerProvider player) {
-    return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
-      color: const Color(0xFF2A2A2A),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      onSelected: (v) {
-        switch (v) {
-          case 'speed':
-            _showSpeedDialog(context);
-          case 'aspect':
-            _showAspectDialog(context);
-          case 'audio_track':
-            _showAudioTrackDialog(context);
-          case 'decoder':
-            _showDecoderDialog(context);
-          case 'loop':
-            player.toggleRepeat();
-          case 'shuffle':
-            player.toggleShuffle();
-        }
-      },
-      itemBuilder: (_) => [
-        _menuItem('speed', Icons.speed_rounded, 'Playback Speed'),
-        _menuItem('aspect', Icons.aspect_ratio_rounded, 'Aspect Ratio'),
-        _menuItem('audio_track', Icons.audiotrack_rounded, 'Audio Track'),
-        _menuItem('decoder', Icons.memory_rounded, 'Decoder'),
-        PopupMenuItem(
-          value: 'loop',
-          child: _MenuRow(
-            icon: player.repeat ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-            label: player.repeat ? 'Disable Loop' : 'Enable Loop',
+  Widget _sidePanel(PlayerProvider player) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _PanelButton(
+            icon: Icons.speed_rounded,
+            label: fmtSpeed(player.speed),
+            onTap: widget.onOpenSpeed,
           ),
-        ),
-      ],
+          _PanelButton(
+            icon: Icons.closed_caption_outlined,
+            label: player.subtitleActive ? 'On' : 'Subs',
+            onTap: widget.onOpenSubtitles,
+          ),
+          _PanelButton(
+            icon: Icons.audiotrack_rounded,
+            label: player.audioDisabled ? 'Off' : 'Audio',
+            onTap: widget.onOpenAudio,
+          ),
+          _PanelButton(
+            icon: Icons.aspect_ratio_rounded,
+            label: 'Display',
+            onTap: widget.onOpenDisplay,
+          ),
+        ],
+      ),
     );
   }
 
-  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) =>
-      PopupMenuItem(
-        value: value,
-        child: _MenuRow(icon: icon, label: label),
-      );
+  Widget _bottomBar(PlayerProvider player) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final durMs = player.duration.inMilliseconds;
+    final value = (_dragValue ?? player.progress).clamp(0.0, 1.0);
+    final shownPos = _dragValue != null && durMs > 0
+        ? Duration(milliseconds: (_dragValue! * durMs).round())
+        : player.position;
 
-  // ── Center controls ─────────────────────────────────────────────────
-  Widget _buildCenterControls(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        _CtrlBtn(
-          icon: Icons.skip_previous_rounded,
-          size: 30,
-          onTap: player.playPrevious,
-        ),
-        _CtrlBtn(
-          icon: Icons.replay_10_rounded,
-          size: 38,
-          onTap: () => player.seekRelative(const Duration(seconds: -10)),
-        ),
-        // Main play/pause button — larger, no background circle (MX style)
-        GestureDetector(
-          onTap: player.playPause,
-          child: Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withOpacity(0.15),
-              border: Border.all(color: Colors.white54, width: 2),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SliderTheme(
+            data: SliderThemeData(
+              trackHeight: 3.5,
+              activeTrackColor: accent,
+              inactiveTrackColor: Colors.white30,
+              thumbColor: Colors.white,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              overlayColor: accent.withValues(alpha: 0.25),
+              trackShape: const RoundedRectSliderTrackShape(),
             ),
-            child: Icon(
-              player.isPlaying
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
-              color: Colors.white,
-              size: 42,
+            child: SizedBox(
+              height: 28,
+              child: Slider(
+                value: value,
+                onChanged: durMs <= 0
+                    ? null
+                    : (v) => setState(() => _dragValue = v),
+                onChangeEnd: durMs <= 0
+                    ? null
+                    : (v) {
+                        player.seekTo(
+                          Duration(milliseconds: (v * durMs).round()),
+                        );
+                        setState(() => _dragValue = null);
+                      },
+              ),
             ),
           ),
-        ),
-        _CtrlBtn(
-          icon: Icons.forward_10_rounded,
-          size: 38,
-          onTap: () => player.seekRelative(const Duration(seconds: 10)),
-        ),
-        _CtrlBtn(
-          icon: Icons.skip_next_rounded,
-          size: 30,
-          onTap: player.playNext,
-        ),
-      ],
-    );
-  }
-
-  // ── Bottom bar ───────────────────────────────────────────────────────
-  Widget _buildBottomBar(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Progress slider — full width, no horizontal padding
-        SliderTheme(
-          data: SliderThemeData(
-            trackHeight: 3.5,
-            activeTrackColor: Colors.white,
-            inactiveTrackColor: Colors.white30,
-            thumbColor: Colors.white,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-            overlayColor: Colors.white24,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                Text(fmtDuration(shownPos), style: _timeStyle),
+                const Spacer(),
+                if (player.speed != 1.0)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(fmtSpeed(player.speed), style: _timeStyle),
+                  ),
+                Text(fmtDuration(player.duration), style: _timeStyle),
+              ],
+            ),
           ),
-          child: Slider(
-            value: player.progress.clamp(0.0, 1.0),
-            onChanged: (v) {
-              final ms = (v * player.duration.inMilliseconds).toInt();
-              player.seekTo(Duration(milliseconds: ms));
-            },
-          ),
-        ),
-        // Time + volume + fullscreen row
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-          child: Row(
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                player.position.toDisplay(),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
+              _iconBtn(Icons.lock_outline_rounded, widget.onLock, 'Lock'),
+              _iconBtn(
+                Icons.skip_previous_rounded,
+                player.playPrevious,
+                'Previous',
+                size: 30,
               ),
-              const Text(
-                '  /  ',
-                style: TextStyle(color: Colors.white38, fontSize: 12),
-              ),
-              Text(
-                player.duration.toDisplay(),
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
-              ),
-              const Spacer(),
-              // Speed indicator
-              if (player.speed != 1.0)
-                Container(
-                  margin: const EdgeInsets.only(right: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(4),
+              GestureDetector(
+                onTap: player.playPause,
+                child: Container(
+                  width: 58,
+                  height: 58,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
                   ),
-                  child: Text(
-                    '${player.speed}x',
-                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                  child: Icon(
+                    player.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: const Color(0xFF1A1A1A),
+                    size: 32,
                   ),
                 ),
-              IconButton(
-                icon: Icon(
-                  player.isMuted
-                      ? Icons.volume_off_rounded
-                      : Icons.volume_up_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-                onPressed: player.toggleMute,
-                visualDensity: VisualDensity.compact,
               ),
-              IconButton(
-                icon: Icon(
-                  _isFullscreen
-                      ? Icons.fullscreen_exit_rounded
-                      : Icons.fullscreen_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-                onPressed: _toggleFullscreen,
-                visualDensity: VisualDensity.compact,
+              _iconBtn(
+                Icons.skip_next_rounded,
+                player.hasNext ? player.playNext : null,
+                'Next',
+                size: 30,
+              ),
+              _iconBtn(
+                widget.isFullscreen
+                    ? Icons.fullscreen_exit_rounded
+                    : Icons.fullscreen_rounded,
+                widget.onToggleFullscreen,
+                'Fullscreen',
               ),
             ],
           ),
-        ),
-      ],
-    );
-  }
-
-  // ── Dialogs ──────────────────────────────────────────────────────────
-  void _showSpeedDialog(BuildContext context) {
-    final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
-    final player = context.read<PlayerProvider>();
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
-        title: const Text('Playback Speed',
-            style: TextStyle(color: Colors.white)),
-        content: SizedBox(
-          width: 260,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: speeds.map((s) {
-              final selected = (player.speed - s).abs() < 0.01;
-              return ListTile(
-                dense: true,
-                title: Text('${s}x',
-                    style: TextStyle(
-                      color: selected ? Colors.blue : Colors.white,
-                      fontWeight: selected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    )),
-                trailing: selected
-                    ? const Icon(Icons.check_rounded,
-                        color: Colors.blue, size: 18)
-                    : null,
-                onTap: () {
-                  player.setSpeed(s);
-                  Navigator.pop(context);
-                },
-              );
-            }).toList(),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showAspectDialog(BuildContext context) {
-    final ratios = ['Fit', 'Fill', '16:9', '4:3', '21:9'];
-    showDialog(
-      context: context,
-      builder: (_) => SimpleDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
-        title: const Text('Aspect Ratio',
-            style: TextStyle(color: Colors.white)),
-        children: ratios
-            .map((r) => SimpleDialogOption(
-                  child: Text(r,
-                      style: const TextStyle(color: Colors.white)),
-                  onPressed: () => Navigator.pop(context),
-                ))
-            .toList(),
-      ),
-    );
-  }
-
-  void _showAudioTrackDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
-        title: const Text('Audio Track',
-            style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Audio track switching requires media with multiple tracks.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
-          ),
         ],
       ),
     );
   }
 
-  void _showDecoderDialog(BuildContext context) {
-    final sp = context.read<SettingsProvider>();
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
-        title: const Text('Decoder', style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: DecoderType.values.map((d) {
-            final selected = sp.settings.decoder == d;
-            return ListTile(
-              dense: true,
-              title: Text(d.name.toUpperCase(),
-                  style: TextStyle(
-                    color: selected ? Colors.blue : Colors.white,
-                    fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                  )),
-              trailing: selected
-                  ? const Icon(Icons.check_rounded,
-                      color: Colors.blue, size: 18)
-                  : null,
-              onTap: () {
-                sp.update(sp.settings.copyWith(decoder: d));
-                Navigator.pop(context);
-              },
-            );
-          }).toList(),
+  static const _timeStyle = TextStyle(
+    color: Colors.white,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+  );
+
+  Widget _iconBtn(
+    IconData icon,
+    VoidCallback? onTap,
+    String tooltip, {
+    double size = 24,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      icon: Icon(
+        icon,
+        color: onTap == null ? Colors.white38 : Colors.white,
+        size: size,
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _RoundButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.4),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Icon(icon, color: Colors.white, size: 20),
+          ),
         ),
       ),
     );
   }
 }
 
-// ── Helper widgets ───────────────────────────────────────────────────────
-
-class _CtrlBtn extends StatelessWidget {
-  final IconData icon;
-  final double size;
-  final VoidCallback onTap;
-
-  const _CtrlBtn({required this.icon, required this.size, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon, color: Colors.white, size: size),
-      onPressed: onTap,
-    );
-  }
-}
-
-class _MenuRow extends StatelessWidget {
+class _PanelButton extends StatelessWidget {
   final IconData icon;
   final String label;
-  const _MenuRow({required this.icon, required this.label});
+  final VoidCallback onTap;
+  const _PanelButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, color: Colors.white70, size: 20),
-        const SizedBox(width: 12),
-        Text(label, style: const TextStyle(color: Colors.white, fontSize: 14)),
-      ],
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 20),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(color: Colors.white70, fontSize: 9),
+            ),
+          ],
+        ),
+      ),
     );
-  }
-}
-
-extension on Duration {
-  String toDisplay() {
-    final h = inHours;
-    final m = inMinutes.remainder(60);
-    final s = inSeconds.remainder(60);
-    if (h > 0) {
-      return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-    }
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 }

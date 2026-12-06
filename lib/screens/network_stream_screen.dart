@@ -1,8 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../models/media_item.dart';
 import '../providers/settings_provider.dart';
-import '../providers/library_provider.dart';
+import '../widgets/playora_ui.dart';
 import 'player_screen.dart';
+
+/// Opens [url] in the player and remembers it in Recent links.
+void playNetworkUrl(BuildContext context, String url) {
+  context.read<SettingsProvider>().addRecentLink(url);
+  final uri = Uri.tryParse(url);
+  final segments = uri?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
+  String decode(String v) {
+    try {
+      return Uri.decodeComponent(v);
+    } catch (_) {
+      return v;
+    }
+  }
+
+  final title = segments.isNotEmpty
+      ? decode(segments.last)
+      : (uri?.host.isNotEmpty ?? false)
+      ? uri!.host
+      : url;
+  final item = MediaItem(
+    id: url,
+    title: title,
+    path: url,
+    type: MediaType.network,
+  );
+  Navigator.push(
+    context,
+    MaterialPageRoute(builder: (_) => PlayerScreen(queue: [item])),
+  );
+}
 
 class NetworkStreamScreen extends StatefulWidget {
   const NetworkStreamScreen({super.key});
@@ -12,270 +44,256 @@ class NetworkStreamScreen extends StatefulWidget {
 }
 
 class _NetworkStreamScreenState extends State<NetworkStreamScreen> {
-  final _urlController = TextEditingController();
-  final _nameController = TextEditingController();
-  final _formKey = GlobalKey<FormState>();
+  final TextEditingController _urlController = TextEditingController();
 
-  @override
-  void initState() {
-    super.initState();
-    context.read<SettingsProvider>().loadSavedStreams();
+  void _playUrl([String? overrideUrl]) {
+    final url = (overrideUrl ?? _urlController.text).trim();
+    if (url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a stream URL')),
+      );
+      return;
+    }
+    if (!url.contains('://')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a full link, e.g. http://… or rtsp://…'),
+        ),
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    playNetworkUrl(context, url);
   }
 
   @override
   void dispose() {
     _urlController.dispose();
-    _nameController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildOpenStreamCard(context),
-            const SizedBox(height: 20),
-            _buildSupportedFormats(context),
-            const SizedBox(height: 20),
-            _buildSavedStreams(context),
-          ],
-        ),
-      ),
-    );
-  }
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final recentLinks = context.watch<SettingsProvider>().recentLinks;
 
-  Widget _buildOpenStreamCard(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.cast_rounded, color: Color(0xFF42A5F5)),
-                  const SizedBox(width: 8),
-                  Text('Open Network Stream',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          )),
-                ],
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 96),
+        children: [
+          Text(
+            'Network',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 28),
+          Center(
+            child: Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _urlController,
-                decoration: const InputDecoration(
-                  labelText: 'Stream URL',
-                  hintText: 'YouTube, http://, https://, rtmp://, rtsp://',
-                  prefixIcon: Icon(Icons.link_rounded),
-                ),
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Enter a URL';
-                  if (!_isValidStreamUrl(v.trim())) {
-                    return 'Enter a valid URL';
-                  }
-                  return null;
-                },
+              child: Icon(Icons.link_rounded, color: accent, size: 32),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Center(
+            child: Text(
+              'Play a network stream',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(
-                  labelText: 'Name (optional)',
-                  prefixIcon: Icon(Icons.label_rounded),
-                ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Center(
+            child: Text(
+              'Paste a link to start watching',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
               ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _openStream,
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('Play'),
+            ),
+          ),
+          const SizedBox(height: 22),
+          SoftCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _urlController,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.go,
+                  onSubmitted: (_) => _playUrl(),
+                  decoration: InputDecoration(
+                    hintText: 'http:// or rtp://',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                    suffixIcon: IconButton(
+                      tooltip: 'Paste',
+                      icon: const Icon(Icons.content_paste_rounded, size: 20),
+                      onPressed: () async {
+                        final data = await Clipboard.getData('text/plain');
+                        final t = data?.text?.trim();
+                        if (t != null && t.isNotEmpty) {
+                          _urlController.text = t;
+                        }
+                      },
+                    ),
+                    filled: true,
+                    fillColor: theme.colorScheme.onSurface.withValues(
+                      alpha: 0.03,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.12,
+                        ),
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.12,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  OutlinedButton.icon(
-                    onPressed: _saveStream,
-                    icon: const Icon(Icons.bookmark_add_rounded),
-                    label: const Text('Save'),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: () => _playUrl(),
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Play'),
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (label, color) in const [
+                ('HTTP / HTTPS', PlayoraColors.blue),
+                ('HLS · m3u8', PlayoraColors.purple),
+                ('RTSP / RTP', PlayoraColors.orange),
+                ('RTMP', PlayoraColors.teal),
+                ('YouTube', PlayoraColors.rose),
+              ])
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSupportedFormats(BuildContext context) {
-    const formats = [
-      ('YouTube', 'Auto', Icons.play_circle_rounded),
-      ('HLS', 'M3U8', Icons.stream_rounded),
-      ('RTMP', 'Live', Icons.live_tv_rounded),
-      ('RTSP', 'Camera', Icons.videocam_rounded),
-      ('HTTP/S', 'Direct', Icons.http_rounded),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Supported Protocols',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
-                  letterSpacing: 0.5,
-                )),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: formats.map((f) {
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1565C0).withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: const Color(0xFF1565C0).withValues(alpha: 0.3),
-                ),
-              ),
+          const SizedBox(height: 24),
+          SectionLabel(
+            'Recent links',
+            padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+          ),
+          if (recentLinks.isEmpty)
+            SoftCard(
+              padding: const EdgeInsets.all(18),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(f.$3, size: 16, color: const Color(0xFF42A5F5)),
-                  const SizedBox(width: 6),
-                  Text(f.$1,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 12)),
-                  const SizedBox(width: 4),
-                  Text(f.$2,
+                  const TintIcon(
+                    Icons.history_rounded,
+                    color: PlayoraColors.slate,
+                    size: 42,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      'Links you play are saved here so you can open them '
+                      'again with one tap.',
                       style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4), fontSize: 11)),
+                        fontSize: 13,
+                        height: 1.35,
+                        color: mutedText(context),
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSavedStreams(BuildContext context) {
-    return Consumer<SettingsProvider>(
-      builder: (context, settings, _) {
-        if (settings.savedStreams.isEmpty) return const SizedBox.shrink();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Saved Streams',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
-                      letterSpacing: 0.5,
-                    )),
-            const SizedBox(height: 10),
-            ...settings.savedStreams.asMap().entries.map((entry) {
-              final stream = entry.value;
-              return Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFF1565C0),
-                    child:
-                        Icon(Icons.cast_rounded, color: Colors.white, size: 18),
-                  ),
-                  title: Text(stream['name'] ?? 'Stream',
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(stream['url'] ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4), fontSize: 12)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.play_arrow_rounded,
-                            color: Color(0xFF42A5F5)),
-                        onPressed: () =>
-                            _playStream(stream['name']!, stream['url']!),
+            )
+          else
+            SoftCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (final (i, link) in recentLinks.take(6).indexed) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 62,
+                        color: mutedText(context, 0.08),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_rounded,
-                            color: Colors.red),
-                        onPressed: () =>
-                            settings.removeStream(entry.key),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
                       ),
-                    ],
-                  ),
-                  onTap: () =>
-                      _playStream(stream['name']!, stream['url']!),
-                ),
-              );
-            }),
-          ],
-        );
-      },
+                      leading: TintIcon(
+                        Icons.play_arrow_rounded,
+                        color: accent,
+                        size: 36,
+                      ),
+                      title: Text(
+                        link,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      subtitle: Text(
+                        Uri.tryParse(link)?.scheme.toUpperCase() ?? '',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: mutedText(context),
+                        ),
+                      ),
+                      onTap: () {
+                        _urlController.text = link;
+                        _playUrl(link);
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
-  }
-
-  bool _isValidStreamUrl(String url) {
-    return url.startsWith('http://') ||
-        url.startsWith('https://') ||
-        url.startsWith('rtmp://') ||
-        url.startsWith('rtsp://') ||
-        url.startsWith('ftp://') ||
-        url.contains('youtube.com') ||
-        url.contains('youtu.be');
-  }
-
-  void _openStream() {
-    if (!_formKey.currentState!.validate()) return;
-    final url = _urlController.text.trim();
-    final name = _nameController.text.trim().isEmpty
-        ? _extractTitle(url)
-        : _nameController.text.trim();
-    _playStream(name, url);
-  }
-
-  void _saveStream() {
-    if (!_formKey.currentState!.validate()) return;
-    final url = _urlController.text.trim();
-    final name = _nameController.text.trim().isEmpty
-        ? _extractTitle(url)
-        : _nameController.text.trim();
-    context.read<SettingsProvider>().addStream(name, url);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Stream saved')),
-    );
-  }
-
-  void _playStream(String name, String url) {
-    final item =
-        context.read<LibraryProvider>().addNetworkStream(name, url);
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => PlayerScreen(queue: [item])),
-    );
-  }
-
-  String _extractTitle(String url) {
-    try {
-      final uri = Uri.parse(url);
-      final segs = uri.pathSegments;
-      if (segs.isNotEmpty && segs.last.isNotEmpty) return segs.last;
-      return uri.host;
-    } catch (_) {
-      return 'Network Stream';
-    }
   }
 }

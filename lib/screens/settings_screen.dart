@@ -1,280 +1,177 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:provider/provider.dart';
+
 import '../providers/settings_provider.dart';
 import '../providers/theme_provider.dart';
-import '../theme/app_theme.dart';
+import '../widgets/playora_player_sheets.dart' show showGestureGuide;
+import '../widgets/playora_ui.dart';
+import 'folders_tab.dart' show PrivacyFolderScreen;
+import 'network_stream_screen.dart' show playNetworkUrl;
 
+class _SettingsEntry {
+  final IconData icon;
+  final Color? color;
+  final String title;
+  final String subtitle;
+  final String keywords;
+  final WidgetBuilder? page;
+  final void Function(BuildContext)? action;
+
+  const _SettingsEntry({
+    required this.icon,
+    this.color,
+    required this.title,
+    required this.subtitle,
+    this.keywords = '',
+    this.page,
+    this.action,
+  });
+
+  void open(BuildContext context) {
+    if (action != null) {
+      action!(context);
+    } else if (page != null) {
+      Navigator.push(context, MaterialPageRoute(builder: page!));
+    }
+  }
+}
+
+final List<_SettingsEntry> _entries = [
+  _SettingsEntry(
+    icon: Icons.wb_sunny_outlined,
+    color: PlayoraColors.orange,
+    title: 'Appearance',
+    subtitle: 'Theme, accent color',
+    keywords: 'dark light system color accent theme',
+    page: (_) => const AppearanceSettingsScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.speed_rounded,
+    color: PlayoraColors.blue,
+    title: 'Video & playback',
+    subtitle: 'Speed, decoder, display',
+    keywords:
+        'speed decoder hardware software hw sw zoom aspect ratio '
+        'rotation hold 2x fit crop stretch',
+    page: (_) => const VideoSettingsScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.music_note_outlined,
+    color: PlayoraColors.purple,
+    title: 'Audio & subtitles',
+    subtitle: 'Track, SW decoder, subtitles',
+    keywords:
+        'audio track language subtitle sync synchronization delay '
+        'text size online panel',
+    page: (_) => const AudioSettingsScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.touch_app_outlined,
+    color: PlayoraColors.teal,
+    title: 'Gestures',
+    subtitle: 'Brightness, volume, seek...',
+    keywords: 'brightness volume seek swipe pinch zoom speed hold guide',
+    page: (_) => const GesturesSettingsScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.lock_outline_rounded,
+    color: PlayoraColors.rose,
+    title: 'Privacy folder',
+    subtitle: 'Hidden videos',
+    keywords: 'hide hidden private secret',
+    page: (_) => const PrivacyFolderScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.wifi_rounded,
+    color: PlayoraColors.green,
+    title: 'Network streams',
+    subtitle: 'Saved links',
+    keywords: 'url link stream http rtsp history',
+    page: (_) => const NetworkStreamsSettingsScreen(),
+  ),
+  _SettingsEntry(
+    icon: Icons.info_outline_rounded,
+    color: PlayoraColors.slate,
+    title: 'About',
+    subtitle: 'Playora v1.0',
+    keywords: 'version licenses',
+    action: (context) => showAboutDialog(
+      context: context,
+      applicationName: 'Playora',
+      applicationVersion: '1.0.0',
+      applicationLegalese: 'Play anything. Simply.',
+    ),
+  ),
+];
+
+// ── 12 Settings ────────────────────────────────────────────────────────
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: const [
-          _SectionHeader('Appearance'),
-          _ThemeSection(),
-          _SectionHeader('Player'),
-          _PlayerSection(),
-          _SectionHeader('Decoder'),
-          _DecoderSection(),
-          _SectionHeader('Subtitles'),
-          _SubtitleSection(),
-          _SectionHeader('Audio'),
-          _AudioSection(),
-          _SectionHeader('Advanced'),
-          _AdvancedSection(),
+    final theme = Theme.of(context);
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 110),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Settings',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.search_rounded),
+                onPressed: () => showSearch(
+                  context: context,
+                  delegate: _SettingsSearchDelegate(),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            'Every option in one place',
+            style: TextStyle(fontSize: 13, color: mutedText(context)),
+          ),
+          const SizedBox(height: 10),
+          _SettingsGroup(label: 'Player', entries: _entries.sublist(0, 4)),
+          _SettingsGroup(label: 'Library', entries: _entries.sublist(4, 6)),
+          _SettingsGroup(label: 'App', entries: _entries.sublist(6)),
         ],
       ),
     );
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  const _SectionHeader(this.title);
+class _SettingsGroup extends StatelessWidget {
+  final String label;
+  final List<_SettingsEntry> entries;
+  const _SettingsGroup({required this.label, required this.entries});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
-      child: Text(
-        title.toUpperCase(),
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.2,
-          color: Theme.of(context).colorScheme.secondary,
-        ),
-      ),
-    );
-  }
-}
-
-class _ThemeSection extends StatelessWidget {
-  const _ThemeSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final themeProvider = context.watch<ThemeProvider>();
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ListTile(
-          leading: const Icon(Icons.brightness_6_rounded),
-          title: const Text('App Theme'),
-          subtitle: Text(themeProvider.themeMode.name),
-          trailing: DropdownButton<ThemeMode>(
-            value: themeProvider.themeMode,
-            underline: const SizedBox.shrink(),
-            items: ThemeMode.values
-                .map((m) => DropdownMenuItem(
-                      value: m,
-                      child: Text(m.name),
-                    ))
-                .toList(),
-            onChanged: (m) {
-              if (m != null) themeProvider.setThemeMode(m);
-            },
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.palette_rounded),
-          title: const Text('Accent Color'),
-          trailing: GestureDetector(
-            onTap: () => _pickColor(context, themeProvider),
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: themeProvider.accentColor,
-                shape: BoxShape.circle,
-                border: Border.all(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.25)),
-              ),
-            ),
-          ),
-        ),
-        _ColorPresets(themeProvider: themeProvider),
-      ],
-    );
-  }
-
-  void _pickColor(BuildContext context, ThemeProvider provider) {
-    Color picked = provider.accentColor;
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Pick Accent Color'),
-        content: SingleChildScrollView(
-          child: ColorPicker(
-            pickerColor: picked,
-            onColorChanged: (c) => picked = c,
-            pickerAreaHeightPercent: 0.8,
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: Navigator.of(context).pop,
-              child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              provider.setAccentColor(picked);
-              Navigator.of(context).pop();
-            },
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ColorPresets extends StatelessWidget {
-  final ThemeProvider themeProvider;
-  const _ColorPresets({required this.themeProvider});
-
-  static const presets = [
-    Color(0xFF42A5F5), // Blue
-    Color(0xFF66BB6A), // Green
-    Color(0xFFFF7043), // Orange
-    Color(0xFFAB47BC), // Purple
-    Color(0xFFEF5350), // Red
-    Color(0xFF26C6DA), // Cyan
-    Color(0xFFFFCA28), // Yellow
-    Color(0xFFEC407A), // Pink
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Row(
-        children: presets.map((c) {
-          final selected =
-              themeProvider.accentColor.toARGB32() == c.toARGB32();
-          return GestureDetector(
-            onTap: () => themeProvider.setAccentColor(c),
-            child: Container(
-              margin: const EdgeInsets.only(right: 8),
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: c,
-                shape: BoxShape.circle,
-                border: selected
-                    ? Border.all(color: Theme.of(context).colorScheme.onSurface, width: 2)
-                    : null,
-              ),
-              child: selected
-                  ? const Icon(Icons.check_rounded,
-                      color: Colors.white, size: 16)
-                  : null,
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-}
-
-class _PlayerSection extends StatelessWidget {
-  const _PlayerSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>().settings;
-    final sp = context.read<SettingsProvider>();
-    return Column(
-      children: [
-        SwitchListTile(
-          secondary: const Icon(Icons.touch_app_rounded),
-          title: const Text('Gesture Controls'),
-          subtitle: const Text('Swipe to adjust brightness/volume'),
-          value: settings.gesturesEnabled,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(gesturesEnabled: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.double_arrow_rounded),
-          title: const Text('Double-tap to Seek'),
-          value: settings.doubleTapSeek,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(doubleTapSeek: v)),
-        ),
-        ListTile(
-          leading: const Icon(Icons.fast_forward_rounded),
-          title: const Text('Seek Duration'),
-          subtitle: Text('${settings.seekDuration} seconds'),
-          trailing: DropdownButton<int>(
-            value: settings.seekDuration,
-            underline: const SizedBox.shrink(),
-            items: [5, 10, 15, 20, 30, 60]
-                .map((s) => DropdownMenuItem(
-                      value: s,
-                      child: Text('${s}s'),
-                    ))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) sp.update(settings.copyWith(seekDuration: v));
-            },
-          ),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.skip_next_rounded),
-          title: const Text('Auto-play Next'),
-          value: settings.autoPlayNext,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(autoPlayNext: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.repeat_rounded),
-          title: const Text('Loop Playback'),
-          value: settings.loopPlayback,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(loopPlayback: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.history_rounded),
-          title: const Text('Remember Position'),
-          subtitle: const Text('Resume where you left off'),
-          value: settings.rememberPosition,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(rememberPosition: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.play_circle_rounded),
-          title: const Text('Background Play'),
-          subtitle: const Text('Continue playing when app is minimized'),
-          value: settings.backgroundPlay,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(backgroundPlay: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.screen_lock_portrait_rounded),
-          title: const Text('Play Audio When Screen Off'),
-          subtitle: const Text(
-              'Video pauses but audio continues when screen turns off'),
-          value: settings.screenOffAudio,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(screenOffAudio: v)),
-        ),
-        ListTile(
-          leading: const Icon(Icons.speed_rounded),
-          title: const Text('Default Playback Speed'),
-          subtitle: Text('${settings.playbackSpeed}x'),
-          trailing: DropdownButton<double>(
-            value: settings.playbackSpeed,
-            underline: const SizedBox.shrink(),
-            items: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
-                .map((s) => DropdownMenuItem(
-                      value: s,
-                      child: Text('${s}x'),
-                    ))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) sp.update(settings.copyWith(playbackSpeed: v));
-            },
+        SectionLabel(label, padding: const EdgeInsets.fromLTRB(4, 14, 0, 8)),
+        SoftCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (var i = 0; i < entries.length; i++) ...[
+                if (i > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 66),
+                    child: Divider(height: 1, color: mutedText(context, 0.08)),
+                  ),
+                _SettingsTile(entry: entries[i], inCard: true),
+              ],
+            ],
           ),
         ),
       ],
@@ -282,272 +179,801 @@ class _PlayerSection extends StatelessWidget {
   }
 }
 
-class _DecoderSection extends StatelessWidget {
-  const _DecoderSection();
+class _SettingsTile extends StatelessWidget {
+  final _SettingsEntry entry;
+  final bool inCard;
+  const _SettingsTile({required this.entry, this.inCard = false});
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>().settings;
-    final sp = context.read<SettingsProvider>();
-    return Column(
-      children: [
-        ListTile(
-          leading: const Icon(Icons.memory_rounded),
-          title: const Text('Decoder'),
-          subtitle: const Text('Choose between hardware and software decoding'),
+    final accent = Theme.of(context).colorScheme.primary;
+    return InkWell(
+      onTap: () => entry.open(context),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: inCard ? 14 : 0,
+          vertical: inCard ? 12 : 10,
         ),
-        ...DecoderType.values.map((d) {
-          return ListTile(
-            leading: Icon(_decoderIcon(d),
-                color: settings.decoder == d ? AppTheme.accentBlue : null),
-            title: Text(_decoderLabel(d)),
-            subtitle: Text(_decoderDesc(d)),
-            trailing: Radio<DecoderType>(
-              value: d,
-              groupValue: settings.decoder,
-              onChanged: (v) {
-                if (v != null) sp.update(settings.copyWith(decoder: v));
-              },
-            ),
-            onTap: () => sp.update(settings.copyWith(decoder: d)),
-          );
-        }),
-        SwitchListTile(
-          secondary: const Icon(Icons.hardware_rounded),
-          title: const Text('Hardware Acceleration'),
-          subtitle: const Text('Use GPU for decoding (recommended)'),
-          value: settings.hardwareAcceleration,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(hardwareAcceleration: v)),
-        ),
-      ],
-    );
-  }
-
-  String _decoderLabel(DecoderType d) {
-    switch (d) {
-      case DecoderType.hardware:
-        return 'Hardware (HW)';
-      case DecoderType.software:
-        return 'Software (SW)';
-      case DecoderType.auto:
-        return 'Auto (Recommended)';
-    }
-  }
-
-  String _decoderDesc(DecoderType d) {
-    switch (d) {
-      case DecoderType.hardware:
-        return 'Fastest, lower battery usage';
-      case DecoderType.software:
-        return 'Most compatible, higher CPU usage';
-      case DecoderType.auto:
-        return 'Try HW first, fall back to SW';
-    }
-  }
-
-  IconData _decoderIcon(DecoderType d) {
-    switch (d) {
-      case DecoderType.hardware:
-        return Icons.developer_board_rounded;
-      case DecoderType.software:
-        return Icons.code_rounded;
-      case DecoderType.auto:
-        return Icons.auto_awesome_rounded;
-    }
-  }
-}
-
-class _SubtitleSection extends StatelessWidget {
-  const _SubtitleSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>().settings;
-    final sp = context.read<SettingsProvider>();
-    return Column(
-      children: [
-        ListTile(
-          leading: const Icon(Icons.text_fields_rounded),
-          title: const Text('Subtitle Size'),
-          trailing: DropdownButton<SubtitleSize>(
-            value: settings.subtitleSize,
-            underline: const SizedBox.shrink(),
-            items: SubtitleSize.values
-                .map((s) => DropdownMenuItem(
-                      value: s,
-                      child: Text(s.name),
-                    ))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) sp.update(settings.copyWith(subtitleSize: v));
-            },
-          ),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.format_bold_rounded),
-          title: const Text('Bold Subtitles'),
-          value: settings.subtitleBold,
-          onChanged: (v) => sp.update(settings.copyWith(subtitleBold: v)),
-        ),
-        ListTile(
-          leading: const Icon(Icons.translate_rounded),
-          title: const Text('Subtitle Encoding'),
-          subtitle: Text(settings.subtitleEncoding),
-          trailing: DropdownButton<String>(
-            value: settings.subtitleEncoding,
-            underline: const SizedBox.shrink(),
-            items: ['UTF-8', 'UTF-16', 'ISO-8859-1', 'Windows-1252']
-                .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) sp.update(settings.copyWith(subtitleEncoding: v));
-            },
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.timer_rounded),
-          title: const Text('Subtitle Delay'),
-          subtitle: Text('${settings.subtitleDelay} ms'),
-          trailing: SizedBox(
-            width: 150,
-            child: Slider(
-              value: settings.subtitleDelay.toDouble().clamp(-5000, 5000),
-              min: -5000,
-              max: 5000,
-              divisions: 100,
-              label: '${settings.subtitleDelay}ms',
-              onChanged: (v) =>
-                  sp.update(settings.copyWith(subtitleDelay: v.toInt())),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AudioSection extends StatelessWidget {
-  const _AudioSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>().settings;
-    final sp = context.read<SettingsProvider>();
-    return Column(
-      children: [
-        ListTile(
-          leading: const Icon(Icons.volume_up_rounded),
-          title: const Text('Audio Boost'),
-          subtitle: Text('${(settings.audioBoost * 100).toInt()}%'),
-          trailing: SizedBox(
-            width: 150,
-            child: Slider(
-              value: settings.audioBoost,
-              min: 0.5,
-              max: 2.0,
-              divisions: 15,
-              label: '${(settings.audioBoost * 100).toInt()}%',
-              onChanged: (v) =>
-                  sp.update(settings.copyWith(audioBoost: v)),
-            ),
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.timer_outlined),
-          title: const Text('Audio Delay'),
-          subtitle: Text('${settings.audioDelay} ms'),
-          trailing: SizedBox(
-            width: 150,
-            child: Slider(
-              value: settings.audioDelay.toDouble().clamp(-5000, 5000),
-              min: -5000,
-              max: 5000,
-              divisions: 100,
-              label: '${settings.audioDelay}ms',
-              onChanged: (v) =>
-                  sp.update(settings.copyWith(audioDelay: v.toInt())),
-            ),
-          ),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.equalizer_rounded),
-          title: const Text('Equalizer'),
-          subtitle: const Text('Adjust audio frequency bands'),
-          value: settings.equalizer,
-          onChanged: (v) => sp.update(settings.copyWith(equalizer: v)),
-        ),
-      ],
-    );
-  }
-}
-
-class _AdvancedSection extends StatelessWidget {
-  const _AdvancedSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>().settings;
-    final sp = context.read<SettingsProvider>();
-    return Column(
-      children: [
-        SwitchListTile(
-          secondary: const Icon(Icons.screen_lock_rotation_rounded),
-          title: const Text('Lock Orientation'),
-          value: settings.lockOrientation,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(lockOrientation: v)),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.preview_rounded),
-          title: const Text('Seek Thumbnail Preview'),
-          value: settings.showThumbnailOnSeek,
-          onChanged: (v) =>
-              sp.update(settings.copyWith(showThumbnailOnSeek: v)),
-        ),
-        ListTile(
-          leading: const Icon(Icons.delete_sweep_rounded),
-          title: const Text('Clear Watch History'),
-          subtitle: const Text('Remove all recently played entries'),
-          onTap: () {
-            showDialog(
-              context: context,
-              builder: (_) => AlertDialog(
-                title: const Text('Clear History'),
-                content: const Text(
-                    'This will remove all recently played entries. Continue?'),
-                actions: [
-                  TextButton(
-                      onPressed: Navigator.of(context).pop,
-                      child: const Text('Cancel')),
-                  FilledButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Watch history cleared')),
-                      );
-                    },
-                    child: const Text('Clear'),
+        child: Row(
+          children: [
+            TintIcon(entry.icon, color: entry.color ?? accent, size: 38),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    entry.subtitle,
+                    style: TextStyle(fontSize: 12, color: mutedText(context)),
                   ),
                 ],
               ),
-            );
-          },
+            ),
+            Icon(Icons.chevron_right_rounded, color: mutedText(context, 0.4)),
+          ],
         ),
-        const Divider(),
-        const ListTile(
-          leading: Icon(Icons.info_rounded),
-          title: Text('Version'),
-          subtitle: Text('Encore v1.0.0'),
-        ),
-        const ListTile(
-          leading: Icon(Icons.video_settings_rounded),
-          title: Text('Supported Formats'),
-          subtitle: Text(
-              'MP4, MKV, AVI, MOV, WMV, FLV, WEBM, TS, 3GP\nMP3, AAC, FLAC, OGG, WAV, M4A, OPUS, WMA'),
-          isThreeLine: true,
-        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSearchDelegate extends SearchDelegate<void> {
+  @override
+  String get searchFieldLabel => 'Search settings';
+
+  @override
+  List<Widget> buildActions(BuildContext context) => [
+    if (query.isNotEmpty)
+      IconButton(
+        icon: const Icon(Icons.clear_rounded),
+        onPressed: () => query = '',
+      ),
+  ];
+
+  @override
+  Widget buildLeading(BuildContext context) => IconButton(
+    icon: const Icon(Icons.arrow_back_rounded),
+    onPressed: () => close(context, null),
+  );
+
+  @override
+  Widget buildResults(BuildContext context) => _results(context);
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _results(context);
+
+  Widget _results(BuildContext context) {
+    final q = query.trim().toLowerCase();
+    final matches = q.isEmpty
+        ? _entries
+        : _entries
+              .where(
+                (e) => '${e.title} ${e.subtitle} ${e.keywords}'
+                    .toLowerCase()
+                    .contains(q),
+              )
+              .toList();
+    if (matches.isEmpty) {
+      return EmptyState(
+        icon: Icons.search_off_rounded,
+        title: 'No results',
+        message: 'No settings match "$query"',
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      children: [
+        for (final e in matches)
+          _SettingsTile(
+            entry: _SettingsEntry(
+              icon: e.icon,
+              color: e.color,
+              title: e.title,
+              subtitle: e.subtitle,
+              action: (ctx) {
+                close(ctx, null);
+                e.open(ctx);
+              },
+            ),
+          ),
       ],
     );
   }
+}
+
+// ── 16 Settings · Appearance ───────────────────────────────────────────
+class AppearanceSettingsScreen extends StatefulWidget {
+  const AppearanceSettingsScreen({super.key});
+
+  @override
+  State<AppearanceSettingsScreen> createState() =>
+      _AppearanceSettingsScreenState();
+}
+
+class _AppearanceSettingsScreenState extends State<AppearanceSettingsScreen> {
+  late ThemeMode _mode;
+  late Color _accent;
+
+  static const List<Color> _accentColors = [
+    ThemeProvider.defaultAccent, // Green (default)
+    Color(0xFF2563EB), // Blue
+    Color(0xFF8B5CF6), // Purple
+    Color(0xFFF59E0B), // Orange
+    Color(0xFFEF4444), // Red
+    Color(0xFF14B8A6), // Teal
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final tp = context.read<ThemeProvider>();
+    _mode = tp.themeMode;
+    _accent = tp.accentColor;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Appearance'), titleSpacing: 0),
+      body: WaveBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            const SectionLabel('Theme', padding: EdgeInsets.only(bottom: 8)),
+            SegmentedPills<ThemeMode>(
+              values: const [ThemeMode.light, ThemeMode.dark, ThemeMode.system],
+              selected: _mode,
+              label: (m) => switch (m) {
+                ThemeMode.light => 'Light',
+                ThemeMode.dark => 'Dark',
+                ThemeMode.system => 'System',
+              },
+              onSelected: (m) => setState(() => _mode = m),
+            ),
+            const SectionLabel('Accent color'),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: _accentColors.map((c) {
+                final selected = c.toARGB32() == _accent.toARGB32();
+                return GestureDetector(
+                  onTap: () => setState(() => _accent = c),
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? c : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SectionLabel('Preview'),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 58,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          _accent.withValues(alpha: 0.35),
+                          _accent.withValues(alpha: 0.12),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.movie_rounded, color: _accent, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Nature Beauty.mp4',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                        SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 3,
+                            activeTrackColor: _accent,
+                            inactiveTrackColor: _accent.withValues(alpha: 0.18),
+                            thumbColor: Colors.white,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 6,
+                              elevation: 2,
+                            ),
+                            overlayShape: SliderComponentShape.noOverlay,
+                          ),
+                          child: SizedBox(
+                            height: 22,
+                            child: Slider(value: 0.36, onChanged: (_) {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: _accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: _accent,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () async {
+                  final tp = context.read<ThemeProvider>();
+                  await tp.setThemeMode(_mode);
+                  await tp.setAccentColor(_accent);
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Apply changes'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── 13 Settings · Video & playback ─────────────────────────────────────
+class VideoSettingsScreen extends StatelessWidget {
+  const VideoSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final sp = context.watch<SettingsProvider>();
+    final s = sp.settings;
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Video & playback'), titleSpacing: 0),
+      body: WaveBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            const SectionLabel(
+              'Default speed',
+              padding: EdgeInsets.only(bottom: 8),
+            ),
+            PillChoices<double>(
+              values: speeds,
+              selected: speeds.contains(s.playbackSpeed)
+                  ? s.playbackSpeed
+                  : null,
+              label: fmtSpeed,
+              onSelected: (v) => sp.update(s.copyWith(playbackSpeed: v)),
+            ),
+            const SizedBox(height: 6),
+            SwitchRow(
+              title: 'Hold for 2x speed',
+              subtitle: 'Press and hold on video',
+              value: s.holdFor2x,
+              onChanged: (v) => sp.update(s.copyWith(holdFor2x: v)),
+            ),
+            const ThinDivider(),
+            const SectionLabel('Video decoder'),
+            SegmentedPills<bool>(
+              values: const [true, false],
+              selected: s.hardwareDecoder,
+              label: (hw) => hw ? 'HW · Hardware' : 'SW · Software',
+              onSelected: (hw) => sp.update(
+                s.copyWith(
+                  decoder: hw ? DecoderType.hardware : DecoderType.software,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            SwitchRow(
+              title: 'Screen rotation',
+              subtitle: 'Auto-rotate with device',
+              value: !s.lockOrientation,
+              onChanged: (v) => sp.update(s.copyWith(lockOrientation: !v)),
+            ),
+            const ThinDivider(),
+            const SectionLabel('Video zoom'),
+            SegmentedPills<VideoZoom>(
+              values: VideoZoom.values,
+              selected: s.videoZoom,
+              label: (z) => z.label,
+              onSelected: (z) => sp.update(s.copyWith(videoZoom: z)),
+            ),
+            const SectionLabel('Aspect ratio'),
+            PillChoices<VideoAspect>(
+              values: VideoAspect.values,
+              selected: s.videoAspect,
+              label: (a) => a.label,
+              onSelected: (a) => sp.update(s.copyWith(videoAspect: a)),
+            ),
+            const SizedBox(height: 10),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Play next automatically',
+              subtitle: 'Continue with the next video in the list',
+              value: s.autoPlayNext,
+              onChanged: (v) => sp.update(s.copyWith(autoPlayNext: v)),
+            ),
+            SwitchRow(
+              title: 'Resume where you left off',
+              subtitle: 'Remember playback position',
+              value: s.rememberPosition,
+              onChanged: (v) => sp.update(s.copyWith(rememberPosition: v)),
+            ),
+            SwitchRow(
+              title: 'Background play',
+              subtitle: 'Keep playing audio when the app is closed',
+              value: s.backgroundPlay,
+              onChanged: (v) => sp.update(s.copyWith(backgroundPlay: v)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── 14 Settings · Audio & subtitles ────────────────────────────────────
+class AudioSettingsScreen extends StatelessWidget {
+  const AudioSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final sp = context.watch<SettingsProvider>();
+    final s = sp.settings;
+    final delay = (s.subtitleDelay / 1000).toStringAsFixed(1);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Audio & subtitles'), titleSpacing: 0),
+      body: WaveBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            const SectionLabel('Audio', padding: EdgeInsets.only(bottom: 2)),
+            ValueRow(
+              title: 'Preferred audio track',
+              value: s.preferredAudioLanguage,
+              onTap: () => _pickOption<String>(
+                context,
+                title: 'Preferred audio track',
+                values: kLanguages.keys.toList(),
+                selected: s.preferredAudioLanguage,
+                label: (v) => v,
+                onSelected: (v) =>
+                    sp.update(sp.settings.copyWith(preferredAudioLanguage: v)),
+              ),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'SW audio decoder',
+              subtitle: 'Use if sound has issues',
+              value: s.swAudioDecoder,
+              onChanged: (v) => sp.update(s.copyWith(swAudioDecoder: v)),
+            ),
+            const SectionLabel('Subtitles'),
+            SwitchRow(
+              title: 'Get subtitles online',
+              subtitle: 'Search when a video opens',
+              value: s.subtitlesOnline,
+              onChanged: (v) => sp.update(s.copyWith(subtitlesOnline: v)),
+            ),
+            const ThinDivider(),
+            ValueRow(
+              title: 'Subtitle language',
+              value: s.subtitleLanguage,
+              onTap: () => _pickOption<String>(
+                context,
+                title: 'Subtitle language',
+                values: kLanguages.keys.toList(),
+                selected: s.subtitleLanguage,
+                label: (v) => v,
+                onSelected: (v) =>
+                    sp.update(sp.settings.copyWith(subtitleLanguage: v)),
+              ),
+            ),
+            const ThinDivider(),
+            ValueRow(
+              title: 'Synchronization',
+              value: '$delay s',
+              onTap: () => _editDelay(context),
+            ),
+            const ThinDivider(),
+            ValueRow(
+              title: 'Text size & style',
+              value: s.subtitleSize.label,
+              onTap: () => _editTextStyle(context),
+            ),
+            const SectionLabel('Player'),
+            SwitchRow(
+              title: 'Show side panel',
+              subtitle: 'Quick access while playing',
+              value: s.showSidePanel,
+              onChanged: (v) => sp.update(s.copyWith(showSidePanel: v)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _editDelay(BuildContext context) {
+    showPlayoraSheet(
+      context,
+      builder: (ctx) => Consumer<SettingsProvider>(
+        builder: (ctx, sp, _) {
+          final ms = sp.settings.subtitleDelay;
+          final accent = Theme.of(ctx).colorScheme.primary;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Default subtitle delay',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Positive delay shows subtitles later',
+                style: TextStyle(fontSize: 12, color: mutedText(ctx)),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: Text(
+                  '${ms >= 0 ? '+' : ''}${(ms / 1000).toStringAsFixed(1)} s',
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: PillChoices<int>(
+                  values: const [-500, -100, 100, 500],
+                  selected: null,
+                  label: (v) => '${v > 0 ? '+' : ''}${v / 1000} s',
+                  onSelected: (v) =>
+                      sp.update(sp.settings.copyWith(subtitleDelay: ms + v)),
+                ),
+              ),
+              Center(
+                child: TextButton(
+                  onPressed: () =>
+                      sp.update(sp.settings.copyWith(subtitleDelay: 0)),
+                  child: const Text('Reset'),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _editTextStyle(BuildContext context) {
+    showPlayoraSheet(
+      context,
+      builder: (ctx) => Consumer<SettingsProvider>(
+        builder: (ctx, sp, _) {
+          final s = sp.settings;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Text size & style',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SectionLabel('Size'),
+              SegmentedPills<SubtitleSize>(
+                values: SubtitleSize.values,
+                selected: s.subtitleSize,
+                label: (v) => v == SubtitleSize.extraLarge ? 'XL' : v.label,
+                onSelected: (v) => sp.update(s.copyWith(subtitleSize: v)),
+              ),
+              const SizedBox(height: 8),
+              SwitchRow(
+                title: 'Bold text',
+                value: s.subtitleBold,
+                onChanged: (v) => sp.update(s.copyWith(subtitleBold: v)),
+              ),
+              const SectionLabel('Preview'),
+              Container(
+                width: double.infinity,
+                height: 90,
+                alignment: Alignment.bottomCenter,
+                padding: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF263238),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'The quick brown fox',
+                  style: TextStyle(
+                    color: Colors.white,
+                    backgroundColor: const Color(0xAA000000),
+                    fontSize: s.subtitleSize.fontSize * 0.4,
+                    fontWeight: s.subtitleBold
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ── 15 Settings · Gestures ─────────────────────────────────────────────
+class GesturesSettingsScreen extends StatelessWidget {
+  const GesturesSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final sp = context.watch<SettingsProvider>();
+    final s = sp.settings;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Gestures'), titleSpacing: 0),
+      body: WaveBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            const SectionLabel(
+              'Swipe & touch',
+              padding: EdgeInsets.only(bottom: 2),
+            ),
+            SwitchRow(
+              title: 'Brightness',
+              subtitle: 'Swipe left side',
+              value: s.gestureBrightness,
+              onChanged: (v) => sp.update(s.copyWith(gestureBrightness: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Volume',
+              subtitle: 'Swipe right side',
+              value: s.gestureVolume,
+              onChanged: (v) => sp.update(s.copyWith(gestureVolume: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Seek',
+              subtitle: 'Swipe left / right',
+              value: s.gestureSeek,
+              onChanged: (v) => sp.update(s.copyWith(gestureSeek: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Speed',
+              subtitle: 'Swipe center',
+              value: s.gestureSpeed,
+              onChanged: (v) => sp.update(s.copyWith(gestureSpeed: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Zoom & pan',
+              subtitle: 'Pinch and drag',
+              value: s.gestureZoom,
+              onChanged: (v) => sp.update(s.copyWith(gestureZoom: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: '2x speed',
+              subtitle: 'Press and hold',
+              value: s.holdFor2x,
+              onChanged: (v) => sp.update(s.copyWith(holdFor2x: v)),
+            ),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Double tap to seek',
+              subtitle: '${s.seekDuration} seconds',
+              value: s.doubleTapSeek,
+              onChanged: (v) => sp.update(s.copyWith(doubleTapSeek: v)),
+            ),
+            const SectionLabel('Help'),
+            ValueRow(
+              title: 'Show gesture guide',
+              value: 'Open',
+              onTap: () => showGestureGuide(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Settings · Network streams ─────────────────────────────────────────
+class NetworkStreamsSettingsScreen extends StatelessWidget {
+  const NetworkStreamsSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final sp = context.watch<SettingsProvider>();
+    final links = sp.recentLinks;
+    final accent = Theme.of(context).colorScheme.primary;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Network streams'),
+        titleSpacing: 0,
+        actions: [
+          if (links.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Clear saved links?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Clear'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true) sp.clearRecentLinks();
+              },
+              child: const Text('Clear all'),
+            ),
+        ],
+      ),
+      body: WaveBackground(
+        child: links.isEmpty
+            ? const EmptyState(
+                icon: Icons.link_rounded,
+                color: PlayoraColors.blue,
+                title: 'No saved links',
+                message: 'Links you play from the Network tab are saved here.',
+              )
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(20, 4, 8, 24),
+                itemCount: links.length,
+                separatorBuilder: (_, __) => const ThinDivider(),
+                itemBuilder: (context, i) {
+                  final link = links[i];
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.link_rounded, color: accent),
+                    title: Text(
+                      link,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                    onTap: () => playNetworkUrl(context, link),
+                    trailing: IconButton(
+                      tooltip: 'Remove',
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        color: mutedText(context, 0.6),
+                      ),
+                      onPressed: () => sp.removeRecentLink(link),
+                    ),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+void _pickOption<T>(
+  BuildContext context, {
+  required String title,
+  required List<T> values,
+  required T selected,
+  required String Function(T) label,
+  required ValueChanged<T> onSelected,
+}) {
+  final accent = Theme.of(context).colorScheme.primary;
+  showPlayoraSheet(
+    context,
+    builder: (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(
+            title,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+        ),
+        for (final v in values)
+          InkWell(
+            onTap: () {
+              onSelected(v);
+              Navigator.pop(ctx);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label(v),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    v == selected
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    color: v == selected ? accent : mutedText(ctx, 0.3),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }

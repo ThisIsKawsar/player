@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ThemeProvider extends ChangeNotifier {
-  ThemeMode _themeMode = ThemeMode.dark;
-  Color _accentColor = const Color(0xFF42A5F5);
+  /// Playora green (design default accent).
+  static const Color defaultAccent = Color(0xFF16A34A);
+
+  ThemeMode _themeMode = ThemeMode.system;
+  Color _accentColor = defaultAccent;
 
   ThemeMode get themeMode => _themeMode;
   Color get accentColor => _accentColor;
@@ -14,13 +17,13 @@ class ThemeProvider extends ChangeNotifier {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    final mode = prefs.getString('theme_mode') ?? 'dark';
+    final mode = prefs.getString('theme_mode') ?? 'system';
     _themeMode = mode == 'light'
         ? ThemeMode.light
-        : mode == 'system'
-            ? ThemeMode.system
-            : ThemeMode.dark;
-    final colorValue = prefs.getInt('accent_color') ?? 0xFF42A5F5;
+        : mode == 'dark'
+        ? ThemeMode.dark
+        : ThemeMode.system;
+    final colorValue = prefs.getInt('accent_color') ?? defaultAccent.toARGB32();
     _accentColor = Color(colorValue);
     notifyListeners();
   }

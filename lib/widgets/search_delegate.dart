@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/media_item.dart';
 import '../providers/library_provider.dart';
 import '../screens/player_screen.dart';
+import 'playora_ui.dart';
 
 class MediaSearchDelegate extends SearchDelegate<MediaItem?> {
   final LibraryProvider _library;
@@ -12,54 +13,42 @@ class MediaSearchDelegate extends SearchDelegate<MediaItem?> {
 
   @override
   List<Widget> buildActions(BuildContext context) => [
-        if (query.isNotEmpty)
-          IconButton(
-            icon: const Icon(Icons.clear_rounded),
-            onPressed: () => query = '',
-          ),
-      ];
+    if (query.isNotEmpty)
+      IconButton(
+        icon: const Icon(Icons.clear_rounded),
+        onPressed: () => query = '',
+      ),
+  ];
 
   @override
   Widget buildLeading(BuildContext context) => IconButton(
-        icon: const Icon(Icons.arrow_back_rounded),
-        onPressed: () => close(context, null),
-      );
+    icon: const Icon(Icons.arrow_back_rounded),
+    onPressed: () => close(context, null),
+  );
 
   @override
   Widget buildResults(BuildContext context) => _buildSearchResults(context);
 
   @override
   Widget buildSuggestions(BuildContext context) =>
-      query.isEmpty ? _buildEmpty() : _buildSearchResults(context);
+      query.isEmpty ? _buildEmpty(context) : _buildSearchResults(context);
 
-  Widget _buildEmpty() {
-    return const Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.search_rounded, size: 64, color: Colors.white24),
-          SizedBox(height: 12),
-          Text('Search for videos or audio',
-              style: TextStyle(color: Colors.white38)),
-        ],
-      ),
+  Widget _buildEmpty(BuildContext context) {
+    return const EmptyState(
+      icon: Icons.search_rounded,
+      title: 'Search your library',
+      message: 'Find any video or audio file by its name.',
     );
   }
 
   Widget _buildSearchResults(BuildContext context) {
     final results = _library.searchAll(query);
+    final muted = Theme.of(context).colorScheme.onSurface;
     if (results.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.search_off_rounded,
-                size: 64, color: Colors.white24),
-            const SizedBox(height: 12),
-            Text('No results for "$query"',
-                style: const TextStyle(color: Colors.white38)),
-          ],
-        ),
+      return EmptyState(
+        icon: Icons.search_off_rounded,
+        title: 'No results',
+        message: 'Nothing matches "$query". Try another name.',
       );
     }
     return ListView.builder(
@@ -75,15 +64,18 @@ class MediaSearchDelegate extends SearchDelegate<MediaItem?> {
           ),
           title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
-            item.type.name,
-            style: const TextStyle(color: Colors.white38, fontSize: 12),
+            item.duration != null ? item.formattedDuration : item.type.name,
+            style: TextStyle(
+              color: muted.withValues(alpha: 0.55),
+              fontSize: 12,
+            ),
           ),
           onTap: () {
+            final nav = Navigator.of(context);
             close(context, item);
-            Navigator.push(
-              context,
+            nav.push(
               MaterialPageRoute(
-                builder: (_) => PlayerScreen(queue: [item]),
+                builder: (_) => PlayerScreen(queue: results, startIndex: i),
               ),
             );
           },

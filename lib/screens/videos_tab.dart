@@ -20,8 +20,10 @@ class VideosTab extends StatelessWidget {
               children: [
                 const CircularProgressIndicator(),
                 const SizedBox(height: 16),
-                Text(lib.scanStatus,
-                    style: Theme.of(context).textTheme.bodySmall),
+                Text(
+                  lib.scanStatus,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ],
             ),
           );
@@ -46,19 +48,21 @@ class VideosTab extends StatelessWidget {
           children: [
             const Icon(Icons.folder_off_rounded, size: 72, color: Colors.red),
             const SizedBox(height: 16),
-            Text('Storage Permission Denied',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              'Storage Permission Denied',
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             Text(
-              'Encore needs storage permission to find your videos.',
+              'Playora needs storage permission to find your videos.',
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55)),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withOpacity(0.55),
+              ),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -86,20 +90,25 @@ class VideosTab extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.video_library_outlined,
-              size: 72, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.25)),
+          Icon(
+            Icons.video_library_outlined,
+            size: 72,
+            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.25),
+          ),
           const SizedBox(height: 16),
-          Text('No videos found',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
+          Text(
+            'No videos found',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
+            ),
+          ),
           const SizedBox(height: 8),
-          Text('Scan your device or pick files',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4))),
+          Text(
+            'Scan your device or pick files',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4),
+            ),
+          ),
           const SizedBox(height: 24),
           FilledButton.icon(
             onPressed: lib.scanDevice,
@@ -130,9 +139,11 @@ class _VideoListState extends State<_VideoList> {
       case 'name':
         list.sort((a, b) => a.title.compareTo(b.title));
       case 'date':
-        list.sort((a, b) =>
-            (b.lastModified ?? DateTime(0))
-                .compareTo(a.lastModified ?? DateTime(0)));
+        list.sort(
+          (a, b) => (b.lastModified ?? DateTime(0)).compareTo(
+            a.lastModified ?? DateTime(0),
+          ),
+        );
       case 'size':
         list.sort((a, b) => (b.fileSize ?? 0).compareTo(a.fileSize ?? 0));
     }
@@ -145,9 +156,7 @@ class _VideoListState extends State<_VideoList> {
     return Column(
       children: [
         _buildToolbar(context, sorted.length),
-        Expanded(
-          child: _isGrid ? _buildGrid(sorted) : _buildList(sorted),
-        ),
+        Expanded(child: _isGrid ? _buildGrid(sorted) : _buildList(sorted)),
       ],
     );
   }
@@ -157,11 +166,12 @@ class _VideoListState extends State<_VideoList> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          Text('$count videos',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
+          Text(
+            '$count videos',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
+            ),
+          ),
           const Spacer(),
           PopupMenuButton<String>(
             initialValue: _sortBy,
@@ -174,8 +184,10 @@ class _VideoListState extends State<_VideoList> {
             ],
           ),
           IconButton(
-            icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
-                size: 20),
+            icon: Icon(
+              _isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              size: 20,
+            ),
             onPressed: () => setState(() => _isGrid = !_isGrid),
           ),
         ],
@@ -216,10 +228,7 @@ class _VideoListState extends State<_VideoList> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          queue: queue,
-          startIndex: index,
-        ),
+        builder: (_) => PlayerScreen(queue: queue, startIndex: index),
       ),
     );
   }

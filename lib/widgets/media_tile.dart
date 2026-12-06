@@ -29,8 +29,7 @@ class MediaTile extends StatelessWidget {
 
   Widget _buildList(BuildContext context) {
     return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       leading: leading ?? _buildThumbnail(context, 56, 56),
       title: Text(
         item.title,
@@ -71,7 +70,12 @@ class MediaTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
                 item.formattedDuration,
-                style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4)),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withOpacity(0.4),
+                ),
               ),
             ),
         ],
@@ -80,8 +84,7 @@ class MediaTile extends StatelessWidget {
   }
 
   Widget _buildThumbnail(BuildContext context, double width, double height) {
-    if (item.thumbnailPath != null &&
-        File(item.thumbnailPath!).existsSync()) {
+    if (item.thumbnailPath != null && File(item.thumbnailPath!).existsSync()) {
       return Image.file(
         File(item.thumbnailPath!),
         width: width == double.infinity ? null : width,
@@ -101,8 +104,8 @@ class MediaTile extends StatelessWidget {
         item.type == MediaType.audio
             ? Icons.music_note_rounded
             : item.type == MediaType.network
-                ? Icons.cast_rounded
-                : Icons.movie_rounded,
+            ? Icons.cast_rounded
+            : Icons.movie_rounded,
         color: Theme.of(context).colorScheme.onSurface.withOpacity(0.2),
         size: 28,
       ),
@@ -119,7 +122,10 @@ class MediaTile extends StatelessWidget {
     if (parts.isEmpty) return null;
     return Text(
       parts.join(' • '),
-      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4)),
+      style: TextStyle(
+        fontSize: 12,
+        color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4),
+      ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -131,23 +137,29 @@ class MediaTile extends StatelessWidget {
       iconColor: Theme.of(context).colorScheme.onSurface.withOpacity(0.4),
       itemBuilder: (_) => [
         const PopupMenuItem(
-            value: 'play',
-            child: ListTile(
-                leading: Icon(Icons.play_arrow_rounded),
-                title: Text('Play'),
-                dense: true)),
+          value: 'play',
+          child: ListTile(
+            leading: Icon(Icons.play_arrow_rounded),
+            title: Text('Play'),
+            dense: true,
+          ),
+        ),
         const PopupMenuItem(
-            value: 'playlist',
-            child: ListTile(
-                leading: Icon(Icons.queue_music_rounded),
-                title: Text('Add to Playlist'),
-                dense: true)),
+          value: 'playlist',
+          child: ListTile(
+            leading: Icon(Icons.queue_music_rounded),
+            title: Text('Add to Playlist'),
+            dense: true,
+          ),
+        ),
         const PopupMenuItem(
-            value: 'info',
-            child: ListTile(
-                leading: Icon(Icons.info_outline_rounded),
-                title: Text('File Info'),
-                dense: true)),
+          value: 'info',
+          child: ListTile(
+            leading: Icon(Icons.info_outline_rounded),
+            title: Text('File Info'),
+            dense: true,
+          ),
+        ),
       ],
       onSelected: (v) {
         if (v == 'play') onTap();
@@ -197,15 +209,20 @@ class _InfoRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600)),
-          Text(value,
-              style: const TextStyle(fontSize: 13),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis),
+          Text(
+            label,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.4),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(fontSize: 13),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
       ),
     );
