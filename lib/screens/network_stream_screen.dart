@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../models/media_item.dart';
 import '../providers/settings_provider.dart';
+import '../utils/network_resolver.dart';
 import '../widgets/playora_ui.dart';
 import 'player_screen.dart';
 
@@ -76,7 +77,8 @@ class _NetworkStreamScreenState extends State<NetworkStreamScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
-    final recentLinks = context.watch<SettingsProvider>().recentLinks;
+    final sp = context.watch<SettingsProvider>();
+    final recentLinks = sp.recentLinks;
 
     return SafeArea(
       bottom: false,
@@ -215,6 +217,35 @@ class _NetworkStreamScreenState extends State<NetworkStreamScreen> {
                   ),
                 ),
             ],
+          ),
+          const SizedBox(height: 24),
+          SectionLabel(
+            'Quality',
+            padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+          ),
+          SoftCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                PillChoices<int>(
+                  values: kStreamQualityChoices,
+                  selected: sp.settings.streamQuality,
+                  label: qualityName,
+                  onSelected: (v) =>
+                      sp.update(sp.settings.copyWith(streamQuality: v)),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  sp.settings.streamQuality == 0
+                      ? 'Auto plays the best quality up to 1080p. '
+                            'Change it any time from the player.'
+                      : 'Plays up to ${qualityName(sp.settings.streamQuality)} '
+                            'when the stream offers it.',
+                  style: TextStyle(fontSize: 12, color: mutedText(context)),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 24),
           SectionLabel(

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/player_provider.dart';
 import '../providers/settings_provider.dart';
+import '../utils/network_resolver.dart';
 import 'playora_ui.dart';
 
 const _subtitleExts = {'srt', 'ass', 'ssa', 'vtt', 'sub', 'smi', 'txt'};
@@ -99,6 +100,13 @@ void showPlayerOptionsSheet(
               enabled: player.subtitleActive,
               onTap: () => _switchTo(ctx, context, showSyncSheet),
             ),
+            if (player.qualities.isNotEmpty)
+              ValueRow(
+                icon: Icons.hd_outlined,
+                title: 'Quality',
+                value: player.qualityLabel,
+                onTap: () => _switchTo(ctx, context, showQualitySheet),
+              ),
             ValueRow(
               icon: Icons.speed_rounded,
               title: 'Speed',
@@ -156,6 +164,61 @@ void showPlayerOptionsSheet(
                 Navigator.pop(ctx);
                 _snack(context, 'Saved as default for all videos');
               },
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+// ── Quality (network streams) ──────────────────────────────────────────
+void showQualitySheet(BuildContext context) {
+  showPlayoraSheet(
+    context,
+    builder: (ctx) => Consumer2<PlayerProvider, SettingsProvider>(
+      builder: (ctx, player, sp, _) {
+        final options = player.qualities;
+        final cap = player.qualityCap;
+        final playing = player.playingHeight;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sheetTitle(ctx, 'Quality', trailing: 'This video only'),
+            _RadioRow(
+              title: 'Auto',
+              subtitle: playing > 0
+                  ? 'Best up to 1080p · now ${qualityName(playing)}'
+                  : 'Best up to 1080p',
+              selected: cap == 0,
+              onTap: () => player.setQuality(0),
+            ),
+            for (final q in options)
+              _RadioRow(
+                title: q.label == '${q.height}p'
+                    ? q.label
+                    : '${q.label} · ${q.height}p',
+                subtitle: q.detail,
+                selected: cap != 0 && q.height == playing,
+                onTap: () => player.setQuality(q.height),
+              ),
+            if (options.length == 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'This link has a single resolution.',
+                  style: TextStyle(fontSize: 12, color: mutedText(ctx)),
+                ),
+              ),
+            const ThinDivider(),
+            const SectionLabel('Default for network streams'),
+            PillChoices<int>(
+              values: kStreamQualityChoices,
+              selected: sp.settings.streamQuality,
+              label: qualityName,
+              onSelected: (v) =>
+                  sp.update(sp.settings.copyWith(streamQuality: v)),
             ),
           ],
         );

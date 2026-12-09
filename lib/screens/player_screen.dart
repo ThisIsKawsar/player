@@ -245,6 +245,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   // ── Gesture handlers ─────────────────────────────────────────────────
+  /// Brightness / volume bar height: the landscape size in both
+  /// orientations (instead of stretching over the whole portrait screen).
+  double _indicatorHeight(BuildContext context) {
+    final shortest = MediaQuery.sizeOf(context).shortestSide;
+    return (shortest - 180).clamp(120.0, 220.0);
+  }
+
   void _flashIndicator(void Function() show) {
     _indicatorTimer?.cancel();
     setState(show);
@@ -520,30 +527,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (_showBrightness)
               Positioned(
                 left: 24,
-                top: 90,
-                bottom: 90,
+                top: 0,
+                bottom: 0,
                 child: IgnorePointer(
-                  child: _VerticalBar(
-                    value: _brightness,
-                    icon: Icons.wb_sunny_rounded,
+                  child: Center(
+                    child: SizedBox(
+                      height: _indicatorHeight(context),
+                      child: _VerticalBar(
+                        value: _brightness,
+                        icon: Icons.wb_sunny_rounded,
+                      ),
+                    ),
                   ),
                 ),
               ),
             if (_showVolume)
               Positioned(
                 right: 24,
-                top: 90,
-                bottom: 90,
+                top: 0,
+                bottom: 0,
                 child: IgnorePointer(
-                  child: Selector<PlayerProvider, double>(
-                    selector: (_, p) => p.volume,
-                    builder: (_, vol, __) => _VerticalBar(
-                      value: vol,
-                      icon: vol < 0.01
-                          ? Icons.volume_off_rounded
-                          : vol < 0.5
-                          ? Icons.volume_down_rounded
-                          : Icons.volume_up_rounded,
+                  child: Center(
+                    child: SizedBox(
+                      height: _indicatorHeight(context),
+                      child: Selector<PlayerProvider, double>(
+                        selector: (_, p) => p.volume,
+                        builder: (_, vol, __) => _VerticalBar(
+                          value: vol,
+                          icon: vol < 0.01
+                              ? Icons.volume_off_rounded
+                              : vol < 0.5
+                              ? Icons.volume_down_rounded
+                              : Icons.volume_up_rounded,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -583,6 +600,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onOpenSpeed: () => showSpeedSheet(context),
                 onOpenSubtitles: () => showSubtitlesSheet(context),
                 onOpenAudio: () => showAudioDecoderSheet(context),
+                onOpenQuality: () => showQualitySheet(context),
                 onInteraction: _startHideTimer,
               ),
 

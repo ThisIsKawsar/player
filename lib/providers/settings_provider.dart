@@ -87,6 +87,10 @@ class PlayerSettings {
   final bool rememberPosition;
   final bool lockOrientation;
 
+  /// Network stream quality cap as a video height (2160, 1440, 1080...).
+  /// 0 = Auto (best quality up to 1080p).
+  final int streamQuality;
+
   // Audio & subtitles
   final String preferredAudioLanguage;
   final bool swAudioDecoder;
@@ -116,6 +120,7 @@ class PlayerSettings {
     this.backgroundPlay = false,
     this.rememberPosition = true,
     this.lockOrientation = false,
+    this.streamQuality = 0,
     this.preferredAudioLanguage = 'English',
     this.swAudioDecoder = false,
     this.subtitlesOnline = true,
@@ -145,6 +150,7 @@ class PlayerSettings {
     bool? backgroundPlay,
     bool? rememberPosition,
     bool? lockOrientation,
+    int? streamQuality,
     String? preferredAudioLanguage,
     bool? swAudioDecoder,
     bool? subtitlesOnline,
@@ -171,6 +177,7 @@ class PlayerSettings {
       backgroundPlay: backgroundPlay ?? this.backgroundPlay,
       rememberPosition: rememberPosition ?? this.rememberPosition,
       lockOrientation: lockOrientation ?? this.lockOrientation,
+      streamQuality: streamQuality ?? this.streamQuality,
       preferredAudioLanguage:
           preferredAudioLanguage ?? this.preferredAudioLanguage,
       swAudioDecoder: swAudioDecoder ?? this.swAudioDecoder,
@@ -225,6 +232,7 @@ class SettingsProvider extends ChangeNotifier {
       backgroundPlay: prefs.getBool('background_play') ?? d.backgroundPlay,
       rememberPosition: prefs.getBool('remember_pos') ?? d.rememberPosition,
       lockOrientation: prefs.getBool('lock_orientation') ?? d.lockOrientation,
+      streamQuality: prefs.getInt('stream_quality') ?? d.streamQuality,
       preferredAudioLanguage:
           prefs.getString('audio_language') ?? d.preferredAudioLanguage,
       swAudioDecoder: prefs.getBool('sw_audio_decoder') ?? d.swAudioDecoder,
@@ -266,6 +274,7 @@ class SettingsProvider extends ChangeNotifier {
     await prefs.setBool('background_play', s.backgroundPlay);
     await prefs.setBool('remember_pos', s.rememberPosition);
     await prefs.setBool('lock_orientation', s.lockOrientation);
+    await prefs.setInt('stream_quality', s.streamQuality);
     await prefs.setString('audio_language', s.preferredAudioLanguage);
     await prefs.setBool('sw_audio_decoder', s.swAudioDecoder);
     await prefs.setBool('subtitles_online', s.subtitlesOnline);

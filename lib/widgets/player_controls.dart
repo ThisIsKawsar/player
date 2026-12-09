@@ -18,6 +18,7 @@ class PlayerControls extends StatefulWidget {
   final VoidCallback onOpenSpeed;
   final VoidCallback onOpenSubtitles;
   final VoidCallback onOpenAudio;
+  final VoidCallback onOpenQuality;
   final VoidCallback onInteraction;
 
   const PlayerControls({
@@ -33,6 +34,7 @@ class PlayerControls extends StatefulWidget {
     required this.onOpenSpeed,
     required this.onOpenSubtitles,
     required this.onOpenAudio,
+    required this.onOpenQuality,
     required this.onInteraction,
   });
 
@@ -134,6 +136,27 @@ class _PlayerControlsState extends State<PlayerControls> {
             ),
           ),
           const SizedBox(width: 8),
+          if (player.qualities.isNotEmpty) ...[
+            GestureDetector(
+              onTap: widget.onOpenQuality,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.white, width: 1.4),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  player.qualityLabel.toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
           GestureDetector(
             onTap: widget.onOpenDecoder,
             child: Container(
@@ -195,11 +218,6 @@ class _PlayerControlsState extends State<PlayerControls> {
             icon: Icons.audiotrack_rounded,
             label: player.audioDisabled ? 'Off' : 'Audio',
             onTap: widget.onOpenAudio,
-          ),
-          _PanelButton(
-            icon: Icons.aspect_ratio_rounded,
-            label: 'Display',
-            onTap: widget.onOpenDisplay,
           ),
         ],
       ),

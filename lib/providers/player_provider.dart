@@ -57,6 +57,15 @@ class PlayerProvider extends ChangeNotifier {
   bool _holdingSpeed = false;
   double _speedBeforeHold = 1.0;
 
+  // Network stream quality
+  ResolvedStream? _resolved;
+  String? _resolvedFor;
+  DateTime? _resolvedAt;
+  int _qualityCap = 0; // video height cap, 0 = Auto
+  bool _useFallback = false;
+  List<VideoTrack> _videoTracks = [];
+  VideoTrack? _currentVideo;
+
   // Tracks
   List<AudioTrack> _audioTracks = [];
   List<SubtitleTrack> _subtitleTracks = [];
@@ -106,6 +115,101 @@ class PlayerProvider extends ChangeNotifier {
   AudioTrack? get currentAudioTrack => _currentAudio;
   SubtitleTrack? get currentSubtitleTrack => _currentSubtitle;
   bool get audioDisabled => _currentAudio?.id == 'no';
+
+  // ── Quality (network streams) ─────────────────────────────────────────
+  bool get _isNetworkItem {
+    final item = currentItem;
+    return item != null && (item.type == MediaType.network || item.isNetwork);
+  }
+
+  /// Resolutions available for the current network stream, highest first.
+  /// Empty when there is nothing to choose (local files, single-quality
+  /// links).
+  List<QualityChoice> get qualities {
+    if (!_isNetworkItem) return const [];
+    final r = _resolved;
+    if (r != null && r.qualities.isNotEmpty) {
+      return [
+        for (final q in r.qualities)
+          QualityChoice(height: q.height, label: q.label, detail: q.detail),
+      ];
+    }
+    // HLS / DASH playlists: mpv lists each variant as a video track.
+    final byHeight = <int, VideoTrack>{};
+    for (final v in _videoTracks) {
+      final h = _trackHeight(v);
+      if (h > 0) byHeight.putIfAbsent(h, () => v);
+    }
+    if (byHeight.isEmpty) return const [];
+    final heights = byHeight.keys.toList()..sort((a, b) => b - a);
+    return [
+      for (final h in heights)
+        QualityChoice(
+          height: h,
+          label: qualityName(h),
+          detail: [
+            '${byHeight[h]!.w}×${byHeight[h]!.h}',
+            if (byHeight[h]!.codec != null) byHeight[h]!.codec!.toUpperCase(),
+          ].join(' · '),
+        ),
+    ];
+  }
+
+  /// 0 = Auto, otherwise the chosen height.
+  int get qualityCap => _qualityCap;
+
+  /// Height actually playing (0 if unknown).
+  int get playingHeight {
+    if (_useFallback) return 360;
+    final r = _resolved;
+    if (r != null && r.qualities.isNotEmpty) {
+      return pickByCap(r.qualities, (q) => q.height, _qualityCap)?.height ?? 0;
+    }
+    final v = _currentVideo;
+    if (v != null && _trackHeight(v) > 0) return _trackHeight(v);
+    final pick = pickByCap(_qualityTracks, _trackHeight, _qualityCap);
+    return pick == null ? 0 : _trackHeight(pick);
+  }
+
+  List<VideoTrack> get _qualityTracks =>
+      _videoTracks.where((v) => _trackHeight(v) > 0).toList();
+
+  /// Short label for the player badge, e.g. "AUTO · 1080p" or "4K".
+  String get qualityLabel {
+    final h = playingHeight;
+    if (_qualityCap == 0) return h > 0 ? 'Auto · ${qualityName(h)}' : 'Auto';
+    return qualityName(h > 0 ? h : _qualityCap);
+  }
+
+  static int _trackHeight(VideoTrack v) {
+    final w = v.w ?? 0, h = v.h ?? 0;
+    if (w <= 0 || h <= 0) return h > 0 ? h : 0;
+    return min(w, h);
+  }
+
+  /// Switches the current network stream to [cap] (0 = Auto).
+  Future<void> setQuality(int cap) async {
+    _qualityCap = cap;
+    notifyListeners();
+    final r = _resolved;
+    if (r != null && r.qualities.isNotEmpty) {
+      _useFallback = false;
+      await _openCurrent(startAt: _position);
+    } else {
+      await _applyTrackQuality();
+    }
+  }
+
+  Future<void> _applyTrackQuality() async {
+    final player = _player;
+    if (player == null) return;
+    // Same rule as YouTube: Auto = best up to 1080p, else the chosen cap.
+    final pick = pickByCap(_qualityTracks, _trackHeight, _qualityCap);
+    if (pick != null && pick.id != _currentVideo?.id) {
+      await player.setVideoTrack(pick);
+    }
+  }
+
   bool get noSubtitlesFound => _noSubtitlesFound;
   String? get externalSubtitleName => _externalSubtitleName;
 
@@ -178,6 +282,7 @@ class PlayerProvider extends ChangeNotifier {
       }),
       player.stream.tracks.listen(_onTracks),
       player.stream.track.listen((t) {
+        _currentVideo = t.video;
         _currentAudio = t.audio;
         _currentSubtitle = t.subtitle;
         notifyListeners();
@@ -202,6 +307,9 @@ class PlayerProvider extends ChangeNotifier {
         ? 'auto-safe'
         : 'auto';
     await _setProperty('hwdec', _hardware ? hw : 'no');
+    // HLS: start on the highest-bitrate variant (the quality menu can
+    // switch to any other variant afterwards).
+    await _setProperty('hls-bitrate', 'max');
     // "SW audio decoder": decode & downmix to stereo in software, which
     // fixes silent/garbled multichannel tracks on phone speakers.
     await _setProperty('audio-channels', _swAudio ? 'stereo' : 'auto-safe');
@@ -224,6 +332,7 @@ class PlayerProvider extends ChangeNotifier {
     _sidePanel = prefs.showSidePanel;
     _subtitleDelayMs = prefs.subtitleDelay;
     _holdingSpeed = false;
+    _qualityCap = prefs.streamQuality;
 
     saveProgress();
     _ensurePlayer();
@@ -264,6 +373,8 @@ class PlayerProvider extends ChangeNotifier {
     _noSubtitlesFound = false;
     _audioTracks = [];
     _subtitleTracks = [];
+    _videoTracks = [];
+    _currentVideo = null;
     _needsTrackAutoSelect = true;
     _position = Duration.zero;
     _duration = item.duration ?? Duration.zero;
@@ -271,15 +382,38 @@ class PlayerProvider extends ChangeNotifier {
 
     var url = item.path;
     if (item.type == MediaType.network || item.isNetwork) {
-      _isResolving = true;
-      _resolveStatus = 'Resolving stream...';
-      notifyListeners();
-      try {
-        final resolved = await NetworkResolver.resolve(item.path);
-        if (resolved != null) url = resolved.streamUrl;
-      } catch (_) {}
-      if (token != _openToken) return;
-      _isResolving = false;
+      // Stream links (YouTube) expire after a few hours: reuse them only
+      // for quality switches / retries within the same session.
+      final fresh =
+          _resolvedFor == item.path &&
+          _resolvedAt != null &&
+          DateTime.now().difference(_resolvedAt!) < const Duration(hours: 1);
+      if (!fresh) {
+        _resolved = null;
+        _resolvedFor = item.path;
+        _useFallback = false;
+        _isResolving = true;
+        _resolveStatus = 'Resolving stream...';
+        notifyListeners();
+        try {
+          _resolved = await NetworkResolver.resolve(item.path);
+          _resolvedAt = DateTime.now();
+        } catch (_) {}
+        if (token != _openToken) return;
+        _isResolving = false;
+      }
+      final r = _resolved;
+      if (r != null) {
+        url = r.streamUrl;
+        if (_useFallback && r.fallbackUrl != null) {
+          url = r.fallbackUrl!;
+        } else if (r.qualities.isNotEmpty) {
+          url = pickByCap(r.qualities, (q) => q.height, _qualityCap)!.url;
+        }
+      }
+    } else {
+      _resolved = null;
+      _resolvedFor = null;
     }
     notifyListeners();
 
@@ -318,6 +452,17 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void _onTracks(Tracks t) {
+    final hadVideoTracks = _videoTracks.isNotEmpty;
+    _videoTracks = t.video
+        .where((v) => v.id != 'auto' && v.id != 'no')
+        .toList();
+    // Playlist variants (HLS / DASH): apply the quality choice once loaded.
+    if (!hadVideoTracks &&
+        _qualityTracks.length > 1 &&
+        _isNetworkItem &&
+        (_resolved?.qualities.isEmpty ?? true)) {
+      unawaited(_applyTrackQuality());
+    }
     _audioTracks = t.audio
         .where((a) => a.id != 'auto' && a.id != 'no')
         .toList();
@@ -375,6 +520,19 @@ class PlayerProvider extends ChangeNotifier {
   void _onError(String err) {
     if (err.isEmpty) return;
     final lower = err.toLowerCase();
+    // HD YouTube streams failed to open: fall back to the 360p file.
+    final r = _resolved;
+    if (r != null &&
+        r.qualities.isNotEmpty &&
+        r.fallbackUrl != null &&
+        !_useFallback &&
+        _position == Duration.zero &&
+        !lower.contains('decod') &&
+        !lower.contains('hwdec')) {
+      _useFallback = true;
+      unawaited(_openCurrent());
+      return;
+    }
     // Hardware decoder failed: fall back to software and continue.
     if (_hardware && (lower.contains('decod') || lower.contains('hwdec'))) {
       unawaited(retryWithSoftware());
@@ -429,6 +587,8 @@ class PlayerProvider extends ChangeNotifier {
     await _player?.stop();
     _queue = [];
     _currentIndex = -1;
+    _resolved = null;
+    _resolvedFor = null;
     _isPlaying = false;
     _position = Duration.zero;
     _duration = Duration.zero;
@@ -602,6 +762,7 @@ class PlayerProvider extends ChangeNotifier {
     lockOrientation: !_autoRotate,
     showSidePanel: _sidePanel,
     subtitleDelay: _subtitleDelayMs,
+    streamQuality: _isNetworkItem ? _qualityCap : null,
   );
 
   @override
@@ -612,4 +773,16 @@ class PlayerProvider extends ChangeNotifier {
     _player?.dispose();
     super.dispose();
   }
+}
+
+/// A resolution the user can pick for a network stream.
+class QualityChoice {
+  final int height;
+  final String label;
+  final String detail;
+  const QualityChoice({
+    required this.height,
+    required this.label,
+    required this.detail,
+  });
 }
