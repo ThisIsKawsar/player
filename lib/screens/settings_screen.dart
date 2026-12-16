@@ -303,8 +303,8 @@ class _AppearanceSettingsScreenState extends State<AppearanceSettingsScreen> {
   late Color _accent;
 
   static const List<Color> _accentColors = [
-    ThemeProvider.defaultAccent, // Green (default)
-    Color(0xFF2563EB), // Blue
+    ThemeProvider.defaultAccent, // Blue (default)
+    Color(0xFF16A34A), // Green
     Color(0xFF8B5CF6), // Purple
     Color(0xFFF59E0B), // Orange
     Color(0xFFEF4444), // Red

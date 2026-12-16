@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/media_item.dart';
 import '../providers/library_provider.dart';
 import '../widgets/playora_ui.dart';
 import '../widgets/search_delegate.dart';
+import '../widgets/sort_options.dart';
 import 'player_screen.dart';
 
 Future<void> shareMediaFiles(
@@ -49,21 +49,60 @@ class FoldersTab extends StatefulWidget {
 }
 
 class _FoldersTabState extends State<FoldersTab> {
+  static const _prefs = ViewPrefs('folders');
+  static const _fields = [
+    SortField.name,
+    SortField.date,
+    SortField.size,
+    SortField.count,
+  ];
+
   bool _grid = false;
+  SortSpec _sort = const SortSpec(SortField.name, true);
 
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) {
-      if (mounted) setState(() => _grid = p.getBool('folders_grid') ?? false);
+    _prefs.load(_sort).then((v) {
+      if (mounted) {
+        setState(() {
+          _grid = v.grid;
+          _sort = v.sort;
+        });
+      }
     });
   }
 
   void _toggleGrid() {
     setState(() => _grid = !_grid);
-    SharedPreferences.getInstance().then(
-      (p) => p.setBool('folders_grid', _grid),
-    );
+    _prefs.saveGrid(_grid);
+  }
+
+  void _setSort(SortSpec s) {
+    setState(() => _sort = s);
+    _prefs.saveSort(s);
+  }
+
+  /// Ascending comparison of two folders by the current field; ties fall
+  /// back to the name so the order is stable.
+  int _compareFolders(
+    String a,
+    String b,
+    Map<String, List<MediaItem>> folders,
+  ) {
+    int byName() => compareNatural(a, b);
+    final ia = folders[a]!, ib = folders[b]!;
+    final int r = switch (_sort.field) {
+      SortField.name => byName(),
+      // Lists are newest-first, so .first is the folder's latest video.
+      SortField.date => (ia.first.lastModified ?? DateTime(0)).compareTo(
+        ib.first.lastModified ?? DateTime(0),
+      ),
+      SortField.size => _folderBytes(ia).compareTo(_folderBytes(ib)),
+      SortField.count => ia.length.compareTo(ib.length),
+      SortField.duration => _folderDuration(ia).compareTo(_folderDuration(ib)),
+    };
+    return r != 0 ? _sort.apply(r) : byName();
   }
 
   @override
@@ -86,10 +125,7 @@ class _FoldersTabState extends State<FoldersTab> {
       );
     }
     final folderNames = folders.keys.toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-
-    void push(Widget page) =>
-        Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+      ..sort((a, b) => _compareFolders(a, b, folders));
 
     return SafeArea(
       bottom: false,
@@ -123,6 +159,11 @@ class _FoldersTabState extends State<FoldersTab> {
                     ],
                   ),
                 ),
+                SortButton(
+                  fields: _fields,
+                  current: _sort,
+                  onChanged: _setSort,
+                ),
                 IconButton(
                   tooltip: _grid ? 'List view' : 'Grid view',
                   icon: Icon(
@@ -136,49 +177,6 @@ class _FoldersTabState extends State<FoldersTab> {
                   onPressed: () => showSearch(
                     context: context,
                     delegate: MediaSearchDelegate(lib),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _QuickChip(
-                  icon: Icons.music_note_rounded,
-                  label: 'Music',
-                  color: PlayoraColors.purple,
-                  onTap: () => push(
-                    const FolderDetailScreen(
-                      folderName: 'Music',
-                      source: FolderSource.music,
-                    ),
-                  ),
-                ),
-                _QuickChip(
-                  icon: Icons.lock_rounded,
-                  label: 'Privacy',
-                  color: PlayoraColors.rose,
-                  onTap: () => push(const PrivacyFolderScreen()),
-                ),
-                _QuickChip(
-                  icon: Icons.share_rounded,
-                  label: 'Share',
-                  color: PlayoraColors.blue,
-                  onTap: () => push(const ShareVideosScreen()),
-                ),
-                _QuickChip(
-                  icon: Icons.download_rounded,
-                  label: 'Downloads',
-                  color: PlayoraColors.orange,
-                  onTap: () => push(
-                    const FolderDetailScreen(
-                      folderName: 'Downloads',
-                      source: FolderSource.downloads,
-                    ),
                   ),
                 ),
               ],
@@ -265,9 +263,33 @@ class _FoldersTabState extends State<FoldersTab> {
   }
 }
 
+int _folderBytes(List<MediaItem> items) =>
+    items.fold<int>(0, (s, i) => s + (i.fileSize ?? 0));
+
+int _folderDuration(List<MediaItem> items) =>
+    items.fold<int>(0, (s, i) => s + (i.duration?.inMilliseconds ?? 0));
+
+/// Ascending comparison of two videos by [sort]'s field, then direction
+/// applied; ties fall back to the title.
+int _compareVideos(MediaItem a, MediaItem b, SortSpec sort) {
+  int byName() => compareNatural(a.title, b.title);
+  final int r = switch (sort.field) {
+    SortField.name => byName(),
+    SortField.date => (a.lastModified ?? DateTime(0)).compareTo(
+      b.lastModified ?? DateTime(0),
+    ),
+    SortField.size => (a.fileSize ?? 0).compareTo(b.fileSize ?? 0),
+    SortField.duration => (a.duration ?? Duration.zero).compareTo(
+      b.duration ?? Duration.zero,
+    ),
+    SortField.count => 0,
+  };
+  return r != 0 ? sort.apply(r) : byName();
+}
+
 String _folderMeta(List<MediaItem> items) {
   final n = items.length;
-  final bytes = items.fold<int>(0, (s, i) => s + (i.fileSize ?? 0));
+  final bytes = _folderBytes(items);
   return [
     '$n ${n == 1 ? 'video' : 'videos'}',
     if (bytes > 0) fmtBytes(bytes),
@@ -450,59 +472,12 @@ class _FolderGridTile extends StatelessWidget {
   }
 }
 
-class _QuickChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _QuickChip({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Material(
-      color: color.withValues(alpha: isDark ? 0.16 : 0.09),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: color.withValues(alpha: 0.18)),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: mutedText(context, 0.85),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 enum FolderSource { folder, music, downloads }
 
 /// Lists the videos of one folder (or Music / Downloads). Reads the library
-/// live so hiding a video removes it immediately.
-class FolderDetailScreen extends StatelessWidget {
+/// live so hiding a video removes it immediately. Offers list/grid and a
+/// sort order, both remembered across folders.
+class FolderDetailScreen extends StatefulWidget {
   final String folderName;
   final FolderSource source;
 
@@ -512,29 +487,133 @@ class FolderDetailScreen extends StatelessWidget {
     required this.source,
   });
 
+  @override
+  State<FolderDetailScreen> createState() => _FolderDetailScreenState();
+}
+
+class _FolderDetailScreenState extends State<FolderDetailScreen> {
+  static const _fields = [
+    SortField.name,
+    SortField.date,
+    SortField.size,
+    SortField.duration,
+  ];
+
+  late final ViewPrefs _prefs = ViewPrefs(
+    widget.source == FolderSource.music ? 'music' : 'folder_videos',
+  );
+  bool _grid = false;
+  SortSpec _sort = const SortSpec(SortField.name, true);
+
+  FolderSource get source => widget.source;
+  bool get isMusic => source == FolderSource.music;
+
+  @override
+  void initState() {
+    super.initState();
+    _prefs.load(_sort).then((v) {
+      if (mounted) {
+        setState(() {
+          _grid = v.grid;
+          _sort = v.sort;
+        });
+      }
+    });
+  }
+
+  void _toggleGrid() {
+    setState(() => _grid = !_grid);
+    _prefs.saveGrid(_grid);
+  }
+
+  void _setSort(SortSpec s) {
+    setState(() => _sort = s);
+    _prefs.saveSort(s);
+  }
+
   List<MediaItem> _items(LibraryProvider lib) {
+    final List<MediaItem> list;
     switch (source) {
       case FolderSource.music:
-        return lib.audios;
+        list = List.of(lib.audios);
       case FolderSource.downloads:
-        return lib.downloads;
+        list = List.of(lib.downloads);
       case FolderSource.folder:
-        return lib.videos.where((v) {
+        list = lib.videos.where((v) {
           final parts = v.path.split('/');
           final f = parts.length > 1 ? parts[parts.length - 2] : 'Videos';
-          return f == folderName;
+          return f == widget.folderName;
         }).toList();
     }
+    return list..sort((a, b) => _compareVideos(a, b, _sort));
+  }
+
+  Widget _menu(
+    BuildContext context,
+    LibraryProvider lib,
+    MediaItem item, {
+    bool compact = false,
+  }) {
+    return PopupMenuButton<String>(
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      iconSize: compact ? 18 : 24,
+      constraints: const BoxConstraints(minWidth: 112),
+      style: compact
+          ? IconButton.styleFrom(
+              minimumSize: const Size(28, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            )
+          : null,
+      icon: Icon(Icons.more_vert_rounded, color: mutedText(context, 0.6)),
+      onSelected: (v) {
+        if (v == 'share') shareMediaFiles(context, [item]);
+        if (v == 'hide') {
+          lib.hideVideo(item.path);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Moved to Privacy folder'),
+              action: SnackBarAction(
+                label: 'Undo',
+                onPressed: () => lib.unhideVideo(item.path),
+              ),
+            ),
+          );
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'share', child: Text('Share')),
+        if (!isMusic)
+          const PopupMenuItem(
+            value: 'hide',
+            child: Text('Move to Privacy folder'),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryProvider>();
     final items = _items(lib);
-    final isMusic = source == FolderSource.music;
 
     return Scaffold(
-      appBar: AppBar(title: Text(folderName), titleSpacing: 0),
+      appBar: AppBar(
+        title: Text(widget.folderName),
+        titleSpacing: 0,
+        actions: [
+          if (items.isNotEmpty) ...[
+            SortButton(fields: _fields, current: _sort, onChanged: _setSort),
+            IconButton(
+              tooltip: _grid ? 'List view' : 'Grid view',
+              icon: Icon(
+                _grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              ),
+              onPressed: _toggleGrid,
+            ),
+          ],
+          const SizedBox(width: 4),
+        ],
+      ),
       body: WaveBackground(
         child: items.isEmpty
             ? EmptyState(
@@ -562,6 +641,25 @@ class FolderDetailScreen extends StatelessWidget {
                 actionIcon: Icons.refresh_rounded,
                 onAction: lib.scanDevice,
               )
+            : _grid
+            ? GridView.builder(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: 1.15,
+                ),
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return _VideoGridTile(
+                    item: item,
+                    onTap: () => _openPlayer(context, items, index),
+                    menu: _menu(context, lib, item, compact: true),
+                  );
+                },
+              )
             : ListView.builder(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 itemCount: items.length,
@@ -570,41 +668,89 @@ class FolderDetailScreen extends StatelessWidget {
                   return MediaRow(
                     item: item,
                     onTap: () => _openPlayer(context, items, index),
-                    trailing: PopupMenuButton<String>(
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        color: mutedText(context, 0.6),
-                      ),
-                      onSelected: (v) {
-                        if (v == 'share') shareMediaFiles(context, [item]);
-                        if (v == 'hide') {
-                          lib.hideVideo(item.path);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text('Moved to Privacy folder'),
-                              action: SnackBarAction(
-                                label: 'Undo',
-                                onPressed: () => lib.unhideVideo(item.path),
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(
-                          value: 'share',
-                          child: Text('Share'),
-                        ),
-                        if (!isMusic)
-                          const PopupMenuItem(
-                            value: 'hide',
-                            child: Text('Move to Privacy folder'),
-                          ),
-                      ],
-                    ),
+                    trailing: _menu(context, lib, item),
                   );
                 },
               ),
+      ),
+    );
+  }
+}
+
+/// Grid cell for one video: thumbnail with duration, title, size and a menu.
+class _VideoGridTile extends StatelessWidget {
+  final MediaItem item;
+  final VoidCallback onTap;
+  final Widget menu;
+
+  const _VideoGridTile({
+    required this.item,
+    required this.onTap,
+    required this.menu,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.10),
+                    blurRadius: 12,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: LayoutBuilder(
+                builder: (context, c) => VideoThumb(
+                  item: item,
+                  width: c.maxWidth,
+                  height: c.maxHeight,
+                  radius: 14,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    Text(
+                      item.formattedFileSize,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: mutedText(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              menu,
+            ],
+          ),
+        ],
       ),
     );
   }

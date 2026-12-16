@@ -385,24 +385,44 @@ class PlayerProvider extends ChangeNotifier {
       // Stream links (YouTube) expire after a few hours: reuse them only
       // for quality switches / retries within the same session.
       final fresh =
+          _resolved != null &&
           _resolvedFor == item.path &&
           _resolvedAt != null &&
           DateTime.now().difference(_resolvedAt!) < const Duration(hours: 1);
       if (!fresh) {
         _resolved = null;
-        _resolvedFor = item.path;
+        _resolvedFor = null;
+        _resolvedAt = null;
         _useFallback = false;
         _isResolving = true;
         _resolveStatus = 'Resolving stream...';
         notifyListeners();
+        ResolvedStream? resolved;
         try {
-          _resolved = await NetworkResolver.resolve(item.path);
-          _resolvedAt = DateTime.now();
-        } catch (_) {}
+          resolved = await NetworkResolver.resolve(item.path);
+        } catch (error) {
+          if (token != _openToken) return;
+          _isResolving = false;
+          _error = NetworkResolver.isYouTube(item.path)
+              ? 'Could not resolve this YouTube video. Check your connection and try again. $error'
+              : 'Could not prepare this network stream. $error';
+          notifyListeners();
+          return;
+        }
         if (token != _openToken) return;
         _isResolving = false;
+        _resolved = resolved;
+        if (resolved != null) {
+          _resolvedFor = item.path;
+          _resolvedAt = DateTime.now();
+        }
       }
       final r = _resolved;
+      if (r == null && NetworkResolver.isYouTube(item.path)) {
+        _error = 'No playable stream was found for this YouTube video.';
+        notifyListeners();
+        return;
+      }
       if (r != null) {
         url = r.streamUrl;
         if (_useFallback && r.fallbackUrl != null) {

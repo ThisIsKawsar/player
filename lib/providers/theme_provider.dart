@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ThemeProvider extends ChangeNotifier {
-  /// Playora green (design default accent).
-  static const Color defaultAccent = Color(0xFF16A34A);
+  /// Playora blue (default accent).
+  static const Color defaultAccent = Color(0xFF2563EB);
 
   ThemeMode _themeMode = ThemeMode.system;
   Color _accentColor = defaultAccent;

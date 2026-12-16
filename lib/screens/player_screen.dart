@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -28,6 +29,9 @@ class PlayerScreen extends StatefulWidget {
 
 enum _OrientationOverride { landscape, portrait }
 
+/// How the device is physically held, from the native sensor listener.
+enum _Pose { portrait, landscapeLeft, landscapeRight }
+
 class _PlayerScreenState extends State<PlayerScreen> {
   late final PlayerProvider _player;
 
@@ -41,8 +45,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _unlockTimer;
 
   // Orientation
+  static const _poseChannel = EventChannel('playora/device_orientation');
   _OrientationOverride? _override;
   bool? _appliedAutoRotate;
+  _Pose? _pose;
+  StreamSubscription<dynamic>? _poseSub;
+  List<DeviceOrientation>? _appliedOrientations;
 
   // Seek drag
   bool _seeking = false;
@@ -78,6 +86,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _initBrightness();
     _startHideTimer();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _poseSub = _poseChannel.receiveBroadcastStream().listen(
+        _onPose,
+        onError: (_) {},
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
@@ -144,6 +158,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   // ── Orientation ──────────────────────────────────────────────────────
+  void _onPose(dynamic event) {
+    final pose = _Pose.values.where((p) => p.name == event).firstOrNull;
+    if (pose == null || pose == _pose) return;
+    _pose = pose;
+    _applyOrientation();
+  }
+
+  static DeviceOrientation _toDevice(_Pose p) => switch (p) {
+    _Pose.portrait => DeviceOrientation.portraitUp,
+    _Pose.landscapeLeft => DeviceOrientation.landscapeLeft,
+    _Pose.landscapeRight => DeviceOrientation.landscapeRight,
+  };
+
   void _applyOrientation() {
     if (!mounted) return;
     _appliedAutoRotate = _player.autoRotate;
@@ -152,22 +179,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
     ];
     const portrait = [DeviceOrientation.portraitUp];
-    switch (_override) {
-      case _OrientationOverride.landscape:
-        SystemChrome.setPreferredOrientations(landscape);
-      case _OrientationOverride.portrait:
-        SystemChrome.setPreferredOrientations(portrait);
-      case null:
-        if (_player.autoRotate) {
-          SystemChrome.setPreferredOrientations([...portrait, ...landscape]);
-        } else {
-          final isLandscape =
-              MediaQuery.orientationOf(context) == Orientation.landscape;
-          SystemChrome.setPreferredOrientations(
-            isLandscape ? landscape : portrait,
-          );
-        }
+    final pose = _pose;
+    final poseIsLandscape = pose != null && pose != _Pose.portrait;
+
+    final List<DeviceOrientation> target;
+    if (_player.autoRotate) {
+      // A manual portrait/landscape switch holds only until the device is
+      // physically turned to match it; from then on the sensor drives
+      // rotation again (portrait <-> landscape and landscape flips).
+      if (pose != null &&
+          _override != null &&
+          poseIsLandscape == (_override == _OrientationOverride.landscape)) {
+        _override = null;
+      }
+      target = switch (_override) {
+        _OrientationOverride.landscape =>
+          poseIsLandscape ? [_toDevice(pose)] : landscape,
+        _OrientationOverride.portrait => portrait,
+        null => pose == null ? [...portrait, ...landscape] : [_toDevice(pose)],
+      };
+    } else {
+      // Rotation locked: stay in the chosen / current orientation.
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      target = switch (_override) {
+        _OrientationOverride.landscape => landscape,
+        _OrientationOverride.portrait => portrait,
+        null => isLandscape ? landscape : portrait,
+      };
     }
+    if (listEquals(_appliedOrientations, target)) return;
+    _appliedOrientations = target;
+    SystemChrome.setPreferredOrientations(target);
   }
 
   void _toggleFullscreen() {
@@ -355,6 +398,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _player.removeListener(_onPlayerChanged);
+    _poseSub?.cancel();
     _hideTimer?.cancel();
     _unlockTimer?.cancel();
     _indicatorTimer?.cancel();
