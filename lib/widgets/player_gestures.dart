@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
-enum _DragMode { none, seek, brightness, volume, speed, zoom }
+enum _DragMode { none, seek, brightness, volume, zoom }
 
 /// Full-screen gesture surface for the player.
 ///
 /// * Tap: toggle controls      * Double tap left/right: seek
-/// * Swipe left side: brightness   * Swipe right side: volume
-/// * Swipe center (vertical): speed  * Swipe horizontal: seek
-/// * Pinch: zoom & pan          * Press and hold: 2x speed
+/// * Swipe left half: brightness   * Swipe right half: volume
+/// * Swipe horizontal: seek     * Pinch: zoom & pan
+/// * Press and hold: 2x speed
 ///
 /// Uses a single scale recognizer for all drags so pinch and one-finger
 /// swipes don't fight in the gesture arena.
@@ -19,7 +19,6 @@ class PlayerGestures extends StatefulWidget {
   final bool brightnessEnabled;
   final bool volumeEnabled;
   final bool seekEnabled;
-  final bool speedEnabled;
   final bool zoomEnabled;
   final bool holdEnabled;
   final bool doubleTapEnabled;
@@ -29,9 +28,6 @@ class PlayerGestures extends StatefulWidget {
   final VoidCallback onDoubleTapRight;
   final ValueChanged<double> onBrightnessDelta;
   final ValueChanged<double> onVolumeDelta;
-  final VoidCallback onSpeedStart;
-  final ValueChanged<double> onSpeedDelta;
-  final VoidCallback onSpeedEnd;
   final VoidCallback onSeekStart;
   final ValueChanged<double> onSeekDelta; // raw pixel delta
   final VoidCallback onSeekEnd;
@@ -47,7 +43,6 @@ class PlayerGestures extends StatefulWidget {
     required this.brightnessEnabled,
     required this.volumeEnabled,
     required this.seekEnabled,
-    required this.speedEnabled,
     required this.zoomEnabled,
     required this.holdEnabled,
     required this.doubleTapEnabled,
@@ -56,9 +51,6 @@ class PlayerGestures extends StatefulWidget {
     required this.onDoubleTapRight,
     required this.onBrightnessDelta,
     required this.onVolumeDelta,
-    required this.onSpeedStart,
-    required this.onSpeedDelta,
-    required this.onSpeedEnd,
     required this.onSeekStart,
     required this.onSeekDelta,
     required this.onSeekEnd,
@@ -110,8 +102,6 @@ class _PlayerGesturesState extends State<PlayerGestures> {
     switch (_mode) {
       case _DragMode.seek:
         widget.onSeekEnd();
-      case _DragMode.speed:
-        widget.onSpeedEnd();
       default:
         break;
     }
@@ -155,16 +145,13 @@ class _PlayerGesturesState extends State<PlayerGestures> {
         _mode = widget.seekEnabled ? _DragMode.seek : _DragMode.none;
         if (_mode == _DragMode.seek) widget.onSeekStart();
       } else {
-        final third = _size.width <= 0 ? 0.5 : _startPoint.dx / _size.width;
-        if (third < 1 / 3) {
+        final x = _size.width <= 0 ? 0.5 : _startPoint.dx / _size.width;
+        if (x < 0.5) {
           _mode = widget.brightnessEnabled
               ? _DragMode.brightness
               : _DragMode.none;
-        } else if (third > 2 / 3) {
-          _mode = widget.volumeEnabled ? _DragMode.volume : _DragMode.none;
         } else {
-          _mode = widget.speedEnabled ? _DragMode.speed : _DragMode.none;
-          if (_mode == _DragMode.speed) widget.onSpeedStart();
+          _mode = widget.volumeEnabled ? _DragMode.volume : _DragMode.none;
         }
       }
     }
@@ -177,8 +164,6 @@ class _PlayerGesturesState extends State<PlayerGestures> {
         widget.onBrightnessDelta(-delta.dy / h);
       case _DragMode.volume:
         widget.onVolumeDelta(-delta.dy / h);
-      case _DragMode.speed:
-        widget.onSpeedDelta(-delta.dy / h);
       default:
         break;
     }

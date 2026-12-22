@@ -6,7 +6,10 @@ import '../providers/theme_provider.dart';
 import '../widgets/playora_player_sheets.dart' show showGestureGuide;
 import '../widgets/playora_ui.dart';
 import 'folders_tab.dart' show PrivacyFolderScreen;
-import 'network_stream_screen.dart' show playNetworkUrl;
+import '../providers/network_library.dart';
+import '../utils/network_resolver.dart';
+import 'network_stream_screen.dart'
+    show playNetworkUrl, showHeadersSheet, kMobileQualityChoices;
 
 class _SettingsEntry {
   final IconData icon;
@@ -85,8 +88,10 @@ final List<_SettingsEntry> _entries = [
     icon: Icons.wifi_rounded,
     color: PlayoraColors.green,
     title: 'Network streams',
-    subtitle: 'Saved links',
-    keywords: 'url link stream http rtsp history',
+    subtitle: 'History, data saver, headers',
+    keywords:
+        'url link stream http rtsp history favourites youtube sponsor '
+        'data saver mobile headers user agent cookie download cast',
     page: (_) => const NetworkStreamsSettingsScreen(),
   ),
   _SettingsEntry(
@@ -526,6 +531,14 @@ class VideoSettingsScreen extends StatelessWidget {
               value: !s.lockOrientation,
               onChanged: (v) => sp.update(s.copyWith(lockOrientation: !v)),
             ),
+            SwitchRow(
+              title: 'Fill notch area',
+              subtitle:
+                  'Fullscreen video also uses the space beside the '
+                  'camera cutout',
+              value: s.fillNotch,
+              onChanged: (v) => sp.update(s.copyWith(fillNotch: v)),
+            ),
             const ThinDivider(),
             const SectionLabel('Video zoom'),
             SegmentedPills<VideoZoom>(
@@ -783,14 +796,14 @@ class GesturesSettingsScreen extends StatelessWidget {
             ),
             SwitchRow(
               title: 'Brightness',
-              subtitle: 'Swipe left side',
+              subtitle: 'Swipe left half',
               value: s.gestureBrightness,
               onChanged: (v) => sp.update(s.copyWith(gestureBrightness: v)),
             ),
             const ThinDivider(),
             SwitchRow(
               title: 'Volume',
-              subtitle: 'Swipe right side',
+              subtitle: 'Swipe right half',
               value: s.gestureVolume,
               onChanged: (v) => sp.update(s.copyWith(gestureVolume: v)),
             ),
@@ -800,13 +813,6 @@ class GesturesSettingsScreen extends StatelessWidget {
               subtitle: 'Swipe left / right',
               value: s.gestureSeek,
               onChanged: (v) => sp.update(s.copyWith(gestureSeek: v)),
-            ),
-            const ThinDivider(),
-            SwitchRow(
-              title: 'Speed',
-              subtitle: 'Swipe center',
-              value: s.gestureSpeed,
-              onChanged: (v) => sp.update(s.copyWith(gestureSpeed: v)),
             ),
             const ThinDivider(),
             SwitchRow(
@@ -849,74 +855,128 @@ class NetworkStreamsSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sp = context.watch<SettingsProvider>();
-    final links = sp.recentLinks;
+    final s = sp.settings;
+    final lib = context.watch<NetworkLibrary>();
+    final links = lib.history;
     final accent = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Network streams'),
-        titleSpacing: 0,
-        actions: [
-          if (links.isNotEmpty)
-            TextButton(
-              onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('Clear saved links?'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Clear'),
-                      ),
-                    ],
-                  ),
-                );
-                if (ok == true) sp.clearRecentLinks();
-              },
-              child: const Text('Clear all'),
-            ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Network streams'), titleSpacing: 0),
       body: WaveBackground(
-        child: links.isEmpty
-            ? const EmptyState(
-                icon: Icons.link_rounded,
-                color: PlayoraColors.blue,
-                title: 'No saved links',
-                message: 'Links you play from the Network tab are saved here.',
-              )
-            : ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 4, 8, 24),
-                itemCount: links.length,
-                separatorBuilder: (_, __) => const ThinDivider(),
-                itemBuilder: (context, i) {
-                  final link = links[i];
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.link_rounded, color: accent),
-                    title: Text(
-                      link,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14),
-                    ),
-                    onTap: () => playNetworkUrl(context, link),
-                    trailing: IconButton(
-                      tooltip: 'Remove',
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        color: mutedText(context, 0.6),
-                      ),
-                      onPressed: () => sp.removeRecentLink(link),
-                    ),
-                  );
-                },
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            const SectionLabel(
+              'Quality on Wi-Fi',
+              padding: EdgeInsets.only(bottom: 8),
+            ),
+            PillChoices<int>(
+              values: kStreamQualityChoices,
+              selected: s.streamQuality,
+              label: qualityName,
+              onSelected: (v) => sp.update(s.copyWith(streamQuality: v)),
+            ),
+            const SectionLabel('Quality on mobile data'),
+            PillChoices<int>(
+              values: kMobileQualityChoices,
+              selected: s.mobileDataQuality,
+              label: (v) => v == 0 ? 'Same' : qualityName(v),
+              onSelected: (v) => sp.update(s.copyWith(mobileDataQuality: v)),
+            ),
+            const SizedBox(height: 10),
+            const ThinDivider(),
+            SwitchRow(
+              title: 'Audio only',
+              subtitle: 'Start network streams without video',
+              value: s.networkAudioOnly,
+              onChanged: (v) => sp.update(s.copyWith(networkAudioOnly: v)),
+            ),
+            SwitchRow(
+              title: 'Skip sponsors',
+              subtitle:
+                  'YouTube sponsor, intro & outro segments '
+                  '(SponsorBlock)',
+              value: s.sponsorBlock,
+              onChanged: (v) => sp.update(s.copyWith(sponsorBlock: v)),
+            ),
+            ValueRow(
+              title: 'Custom headers',
+              subtitle: 'User-Agent, Referer, cookies',
+              value: lib.headers.isEmpty ? 'Off' : 'On',
+              onTap: () => showHeadersSheet(context),
+            ),
+            const ThinDivider(),
+            Row(
+              children: [
+                const Expanded(child: SectionLabel('History')),
+                if (links.isNotEmpty)
+                  TextButton(
+                    onPressed: () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Clear history?'),
+                          content: const Text('Favourites are kept.'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Clear'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        lib.clearHistory();
+                        sp.clearRecentLinks();
+                      }
+                    },
+                    child: const Text('Clear'),
+                  ),
+              ],
+            ),
+            if (links.isEmpty)
+              Text(
+                'Links you play from the Network tab are saved here.',
+                style: TextStyle(fontSize: 13, color: mutedText(context)),
               ),
+            for (final e in links)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  e.favourite ? Icons.star_rounded : Icons.link_rounded,
+                  color: e.favourite ? PlayoraColors.orange : accent,
+                ),
+                title: Text(
+                  e.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14),
+                ),
+                subtitle: Text(
+                  e.url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: mutedText(context)),
+                ),
+                onTap: () => playNetworkUrl(context, e.url, title: e.title),
+                trailing: IconButton(
+                  tooltip: 'Remove',
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: mutedText(context, 0.6),
+                  ),
+                  onPressed: () {
+                    lib.remove(e.url);
+                    sp.removeRecentLink(e.url);
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -91,6 +91,18 @@ class PlayerSettings {
   /// 0 = Auto (best quality up to 1080p).
   final int streamQuality;
 
+  /// Quality cap on mobile data (0 = same as Wi-Fi).
+  final int mobileDataQuality;
+
+  /// Network streams start in audio-only mode (YouTube: sound stream only).
+  final bool networkAudioOnly;
+
+  /// Skip sponsor / intro / outro segments of YouTube videos.
+  final bool sponsorBlock;
+
+  /// Fullscreen video also uses the screen area beside the notch.
+  final bool fillNotch;
+
   // Audio & subtitles
   final String preferredAudioLanguage;
   final bool swAudioDecoder;
@@ -105,7 +117,6 @@ class PlayerSettings {
   final bool gestureBrightness;
   final bool gestureVolume;
   final bool gestureSeek;
-  final bool gestureSpeed;
   final bool gestureZoom;
 
   const PlayerSettings({
@@ -121,6 +132,10 @@ class PlayerSettings {
     this.rememberPosition = true,
     this.lockOrientation = false,
     this.streamQuality = 0,
+    this.mobileDataQuality = 480,
+    this.networkAudioOnly = false,
+    this.sponsorBlock = true,
+    this.fillNotch = true,
     this.preferredAudioLanguage = 'English',
     this.swAudioDecoder = false,
     this.subtitlesOnline = true,
@@ -132,7 +147,6 @@ class PlayerSettings {
     this.gestureBrightness = true,
     this.gestureVolume = true,
     this.gestureSeek = true,
-    this.gestureSpeed = true,
     this.gestureZoom = true,
   });
 
@@ -151,6 +165,10 @@ class PlayerSettings {
     bool? rememberPosition,
     bool? lockOrientation,
     int? streamQuality,
+    int? mobileDataQuality,
+    bool? networkAudioOnly,
+    bool? sponsorBlock,
+    bool? fillNotch,
     String? preferredAudioLanguage,
     bool? swAudioDecoder,
     bool? subtitlesOnline,
@@ -162,7 +180,6 @@ class PlayerSettings {
     bool? gestureBrightness,
     bool? gestureVolume,
     bool? gestureSeek,
-    bool? gestureSpeed,
     bool? gestureZoom,
   }) {
     return PlayerSettings(
@@ -178,6 +195,10 @@ class PlayerSettings {
       rememberPosition: rememberPosition ?? this.rememberPosition,
       lockOrientation: lockOrientation ?? this.lockOrientation,
       streamQuality: streamQuality ?? this.streamQuality,
+      mobileDataQuality: mobileDataQuality ?? this.mobileDataQuality,
+      networkAudioOnly: networkAudioOnly ?? this.networkAudioOnly,
+      sponsorBlock: sponsorBlock ?? this.sponsorBlock,
+      fillNotch: fillNotch ?? this.fillNotch,
       preferredAudioLanguage:
           preferredAudioLanguage ?? this.preferredAudioLanguage,
       swAudioDecoder: swAudioDecoder ?? this.swAudioDecoder,
@@ -190,7 +211,6 @@ class PlayerSettings {
       gestureBrightness: gestureBrightness ?? this.gestureBrightness,
       gestureVolume: gestureVolume ?? this.gestureVolume,
       gestureSeek: gestureSeek ?? this.gestureSeek,
-      gestureSpeed: gestureSpeed ?? this.gestureSpeed,
       gestureZoom: gestureZoom ?? this.gestureZoom,
     );
   }
@@ -233,6 +253,12 @@ class SettingsProvider extends ChangeNotifier {
       rememberPosition: prefs.getBool('remember_pos') ?? d.rememberPosition,
       lockOrientation: prefs.getBool('lock_orientation') ?? d.lockOrientation,
       streamQuality: prefs.getInt('stream_quality') ?? d.streamQuality,
+      mobileDataQuality:
+          prefs.getInt('mobile_data_quality') ?? d.mobileDataQuality,
+      networkAudioOnly:
+          prefs.getBool('network_audio_only') ?? d.networkAudioOnly,
+      sponsorBlock: prefs.getBool('sponsor_block') ?? d.sponsorBlock,
+      fillNotch: prefs.getBool('fill_notch') ?? d.fillNotch,
       preferredAudioLanguage:
           prefs.getString('audio_language') ?? d.preferredAudioLanguage,
       swAudioDecoder: prefs.getBool('sw_audio_decoder') ?? d.swAudioDecoder,
@@ -251,7 +277,6 @@ class SettingsProvider extends ChangeNotifier {
           prefs.getBool('gesture_brightness') ?? d.gestureBrightness,
       gestureVolume: prefs.getBool('gesture_volume') ?? d.gestureVolume,
       gestureSeek: prefs.getBool('gesture_seek') ?? d.gestureSeek,
-      gestureSpeed: prefs.getBool('gesture_speed') ?? d.gestureSpeed,
       gestureZoom: prefs.getBool('gesture_zoom') ?? d.gestureZoom,
     );
     _recentLinks = prefs.getStringList('recent_network_links') ?? [];
@@ -275,6 +300,10 @@ class SettingsProvider extends ChangeNotifier {
     await prefs.setBool('remember_pos', s.rememberPosition);
     await prefs.setBool('lock_orientation', s.lockOrientation);
     await prefs.setInt('stream_quality', s.streamQuality);
+    await prefs.setInt('mobile_data_quality', s.mobileDataQuality);
+    await prefs.setBool('network_audio_only', s.networkAudioOnly);
+    await prefs.setBool('sponsor_block', s.sponsorBlock);
+    await prefs.setBool('fill_notch', s.fillNotch);
     await prefs.setString('audio_language', s.preferredAudioLanguage);
     await prefs.setBool('sw_audio_decoder', s.swAudioDecoder);
     await prefs.setBool('subtitles_online', s.subtitlesOnline);
@@ -286,7 +315,6 @@ class SettingsProvider extends ChangeNotifier {
     await prefs.setBool('gesture_brightness', s.gestureBrightness);
     await prefs.setBool('gesture_volume', s.gestureVolume);
     await prefs.setBool('gesture_seek', s.gestureSeek);
-    await prefs.setBool('gesture_speed', s.gestureSpeed);
     await prefs.setBool('gesture_zoom', s.gestureZoom);
   }
 

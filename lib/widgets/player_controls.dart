@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../providers/cast_controller.dart';
 import '../providers/player_provider.dart';
 import 'playora_ui.dart';
 
@@ -19,6 +20,8 @@ class PlayerControls extends StatefulWidget {
   final VoidCallback onOpenSubtitles;
   final VoidCallback onOpenAudio;
   final VoidCallback onOpenQuality;
+  final VoidCallback onOpenCast;
+  final VoidCallback onOpenChapters;
   final VoidCallback onInteraction;
 
   const PlayerControls({
@@ -35,6 +38,8 @@ class PlayerControls extends StatefulWidget {
     required this.onOpenSubtitles,
     required this.onOpenAudio,
     required this.onOpenQuality,
+    required this.onOpenCast,
+    required this.onOpenChapters,
     required this.onInteraction,
   });
 
@@ -175,6 +180,18 @@ class _PlayerControlsState extends State<PlayerControls> {
               ),
             ),
           ),
+          if (player.isNetworkItem)
+            IconButton(
+              tooltip: 'Cast to TV',
+              icon: Icon(
+                context.watch<CastController>().isCasting
+                    ? Icons.cast_connected_rounded
+                    : Icons.cast_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+              onPressed: widget.onOpenCast,
+            ),
           IconButton(
             tooltip: 'Display',
             icon: const Icon(
@@ -250,19 +267,35 @@ class _PlayerControlsState extends State<PlayerControls> {
             ),
             child: SizedBox(
               height: 28,
-              child: Slider(
-                value: value,
-                onChanged: durMs <= 0
-                    ? null
-                    : (v) => setState(() => _dragValue = v),
-                onChangeEnd: durMs <= 0
-                    ? null
-                    : (v) {
-                        player.seekTo(
-                          Duration(milliseconds: (v * durMs).round()),
-                        );
-                        setState(() => _dragValue = null);
-                      },
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Slider(
+                    value: value,
+                    onChanged: durMs <= 0
+                        ? null
+                        : (v) => setState(() => _dragValue = v),
+                    onChangeEnd: durMs <= 0
+                        ? null
+                        : (v) {
+                            player.seekTo(
+                              Duration(milliseconds: (v * durMs).round()),
+                            );
+                            setState(() => _dragValue = null);
+                          },
+                  ),
+                  if (player.chapters.length > 1 && durMs > 0)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _ChapterTicks([
+                            for (final c in player.chapters.skip(1))
+                              c.start.inMilliseconds / durMs,
+                          ]),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -271,7 +304,23 @@ class _PlayerControlsState extends State<PlayerControls> {
             child: Row(
               children: [
                 Text(fmtDuration(shownPos), style: _timeStyle),
-                const Spacer(),
+                if (player.currentChapter != null)
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: widget.onOpenChapters,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          '• ${player.currentChapter!.title}  ›',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _timeStyle,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
                 if (player.speed != 1.0)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -415,4 +464,32 @@ class _PanelButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Small gaps in the seek bar where chapters start.
+class _ChapterTicks extends CustomPainter {
+  final List<double> fractions;
+  _ChapterTicks(this.fractions);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Slider track is inset by the overlay radius (16) on each side.
+    const inset = 16.0;
+    final w = size.width - inset * 2;
+    final paint = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 2.5;
+    for (final f in fractions) {
+      if (f <= 0 || f >= 1) continue;
+      final x = inset + w * f;
+      canvas.drawLine(
+        Offset(x, size.height / 2 - 2.5),
+        Offset(x, size.height / 2 + 2.5),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ChapterTicks old) => old.fractions != fractions;
 }

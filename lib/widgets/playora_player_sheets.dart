@@ -4,9 +4,11 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../providers/network_library.dart';
 import '../providers/player_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/network_resolver.dart';
+import 'network_player_sheets.dart';
 import 'playora_ui.dart';
 
 const _subtitleExts = {'srt', 'ass', 'ssa', 'vtt', 'sub', 'smi', 'txt'};
@@ -107,6 +109,46 @@ void showPlayerOptionsSheet(
                 value: player.qualityLabel,
                 onTap: () => _switchTo(ctx, context, showQualitySheet),
               ),
+            if (player.chapters.isNotEmpty)
+              ValueRow(
+                icon: Icons.format_list_bulleted_rounded,
+                title: 'Chapters',
+                value: player.currentChapter?.title,
+                onTap: () => _switchTo(ctx, context, showChaptersSheet),
+              ),
+            if (player.isNetworkItem) ...[
+              _SwitchLine(
+                icon: Icons.headphones_rounded,
+                title: 'Audio only',
+                value: player.audioOnly,
+                onChanged: player.setAudioOnly,
+              ),
+              ValueRow(
+                icon: Icons.cast_rounded,
+                title: 'Cast to TV',
+                onTap: () => _switchTo(ctx, context, showCastSheet),
+              ),
+              ValueRow(
+                icon: Icons.download_rounded,
+                title: 'Download',
+                onTap: () => _switchTo(ctx, context, showDownloadSheet),
+              ),
+              Builder(
+                builder: (ctx) {
+                  final lib = ctx.watch<NetworkLibrary>();
+                  final url = player.currentItem!.path;
+                  final fav = lib.isFavourite(url);
+                  return ValueRow(
+                    icon: fav ? Icons.star_rounded : Icons.star_outline_rounded,
+                    title: fav ? 'In favourites' : 'Add to favourites',
+                    onTap: () => lib.toggleFavourite(
+                      url,
+                      title: player.currentItem!.title,
+                    ),
+                  );
+                },
+              ),
+            ],
             ValueRow(
               icon: Icons.speed_rounded,
               title: 'Speed',
@@ -396,6 +438,21 @@ void showDisplaySheet(BuildContext context) {
             selected: player.aspect,
             label: (a) => a.label,
             onSelected: player.setAspect,
+          ),
+          const SizedBox(height: 6),
+          const ThinDivider(),
+          Builder(
+            builder: (ctx) {
+              final sp = ctx.watch<SettingsProvider>();
+              return SwitchRow(
+                title: 'Fill notch area',
+                subtitle:
+                    'Fullscreen video also uses the space beside '
+                    'the camera cutout',
+                value: sp.settings.fillNotch,
+                onChanged: (v) => sp.update(sp.settings.copyWith(fillNotch: v)),
+              );
+            },
           ),
         ],
       ),
@@ -730,6 +787,46 @@ class _RadioRow extends StatelessWidget {
                   : Icons.radio_button_unchecked_rounded,
               color: selected ? accent : mutedText(context, 0.3),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Icon + title + switch, in the style of the options list.
+class _SwitchLine extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  const _SwitchLine({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(icon, size: 21, color: mutedText(context, 0.8)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            Switch(value: value, onChanged: onChanged),
           ],
         ),
       ),

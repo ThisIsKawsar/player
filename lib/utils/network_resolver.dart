@@ -39,10 +39,17 @@ class StreamQuality {
   final String url; // ready to hand to mpv (may be an edl:// merge)
   final String detail; // e.g. "1920×1080 · 60fps · H.264"
 
+  /// The separate picture and sound links behind [url] (for downloads).
+  /// [audioUrl] is null when the video link carries its own sound.
+  final String videoUrl;
+  final String? audioUrl;
+
   const StreamQuality({
     required this.height,
     required this.url,
     required this.detail,
+    required this.videoUrl,
+    this.audioUrl,
   });
 
   String get label => qualityName(height);
@@ -157,9 +164,39 @@ class NetworkResolver {
       final r = await _resolveWithLibrary(
         'https://www.youtube.com/watch?v=$videoId',
       );
-      if (r != null) return r;
+      // Same check as above: refused links still serve their first bytes.
+      final probe = r?.audioUrl ?? r?.fallbackUrl;
+      final check = http.Client();
+      try {
+        if (r != null &&
+            (r.isLive ||
+                probe == null ||
+                await _reachable(
+                  check,
+                  probe,
+                  _browserUserAgent,
+                  offset: 200000,
+                ))) {
+          return r;
+        }
+      } finally {
+        check.close();
+      }
+      problems.add(const YouTubeBlockedException().message);
     } catch (_) {}
 
+    // Every client was refused or asked for sign-in: YouTube wants proof
+    // that a real YouTube player is asking. Its embedded player can still
+    // play the video.
+    final blocked = problems.every(
+      (p) =>
+          p == const YouTubeBlockedException().message ||
+          p.toLowerCase().contains('not a bot') ||
+          p.toLowerCase().contains('sign in'),
+    );
+    if (problems.isNotEmpty && blocked) {
+      throw YouTubeBlockedException(videoId: videoId);
+    }
     // Prefer YouTube's own explanation ("Video unavailable", age limit...).
     throw StreamResolveException(
       problems.isNotEmpty ? problems.first : 'No playable stream was found.',
@@ -227,8 +264,13 @@ class NetworkResolver {
         isLive: true,
         thumbnailUrl: thumbnailUrl,
         author: author,
+        videoId: videoId,
+        castUrl: hls,
       );
     }
+
+    final subtitles = _captionTracks(json);
+    final chapters = parseChapters(details['shortDescription'] as String?);
 
     final muxed = <_YtFormat>[];
     final videos = <_YtFormat>[];
@@ -281,6 +323,8 @@ class NetworkResolver {
           StreamQuality(
             height: h,
             url: _merge(v.url, audio.url),
+            videoUrl: v.url,
+            audioUrl: audio.url,
             detail: [
               '${v.width}×${v.height}',
               if (v.fps > 0) '${v.fps}fps',
@@ -293,25 +337,52 @@ class NetworkResolver {
 
     // One link standing for the rest: this client's links may be refused
     // (e.g. a proof-of-origin token is required); then try the next one.
-    final probe = audio?.url ?? fallbackUrl ?? hls;
-    if (probe == null) {
-      throw const StreamResolveException('No playable stream was found.');
-    }
-    if (!await _reachable(client, probe, userAgent)) {
-      throw const StreamResolveException('YouTube refused the stream links.');
+    // YouTube serves the first bytes of a refused link, so the check reads
+    // from the middle of the file. HLS playlists are checked on their own:
+    // they work even when the direct links are refused.
+    if (hls != null) {
+      if (!await _reachable(client, hls, userAgent)) {
+        throw const YouTubeBlockedException();
+      }
+    } else {
+      final probe = audio ?? (muxed.isNotEmpty ? muxed.first : null);
+      if (probe == null) {
+        throw const StreamResolveException('No playable stream was found.');
+      }
+      if (!await _reachable(
+        client,
+        probe.url,
+        userAgent,
+        offset: probe.contentLength > 200000 ? probe.contentLength ~/ 2 : 0,
+      )) {
+        throw const YouTubeBlockedException();
+      }
     }
 
     // Prefer HLS when offered: YouTube serves its segments in full, while
     // direct links without a proof-of-origin token are cut off after the
-    // first megabytes. mpv exposes the variants as video tracks, which the
-    // quality menu switches.
+    // first megabytes. The master playlist lists ~25 variants (H.264 and
+    // VP9 of every size) and mpv's demuxer opens all of them at once,
+    // which is slow and fails if any one of them does. So each resolution
+    // becomes its own quality: one video playlist + its audio playlist.
     if (hls != null) {
+      final hlsQualities = await _hlsQualities(client, hls, userAgent);
       return ResolvedStream(
-        streamUrl: hls,
+        streamUrl: hlsQualities.isNotEmpty ? hlsQualities.first.url : hls,
         title: title,
         isLive: false,
         thumbnailUrl: thumbnailUrl,
         author: author,
+        qualities: hlsQualities,
+        // The whole master playlist, if a split stream fails to open.
+        fallbackUrl: hlsQualities.isNotEmpty ? hls : null,
+        audioUrl: hlsQualities.isNotEmpty
+            ? hlsQualities.first.audioUrl
+            : audio?.url,
+        castUrl: hls,
+        videoId: videoId,
+        subtitles: subtitles,
+        chapters: chapters,
       );
     }
     if (qualities.isNotEmpty || fallbackUrl != null) {
@@ -323,6 +394,11 @@ class NetworkResolver {
         author: author,
         qualities: qualities,
         fallbackUrl: fallbackUrl,
+        audioUrl: audio?.url,
+        castUrl: fallbackUrl,
+        videoId: videoId,
+        subtitles: subtitles,
+        chapters: chapters,
       );
     }
     // Audio-only fallback (at least the user hears something)
@@ -333,17 +409,150 @@ class NetworkResolver {
       thumbnailUrl: thumbnailUrl,
       author: author,
       audioOnly: true,
+      audioUrl: audio.url,
+      videoId: videoId,
+      subtitles: subtitles,
+      chapters: chapters,
     );
+  }
+
+  /// One [StreamQuality] per resolution of an HLS master playlist, highest
+  /// first: the most compatible codec at that size, merged with the audio
+  /// playlist it references. Empty if the playlist can't be read.
+  static Future<List<StreamQuality>> _hlsQualities(
+    http.Client client,
+    String masterUrl,
+    String userAgent,
+  ) async {
+    try {
+      final res = await client
+          .get(Uri.parse(masterUrl), headers: {'User-Agent': userAgent})
+          .timeout(_timeout);
+      if (res.statusCode != 200) return const [];
+      final base = Uri.parse(masterUrl);
+      final lines = const LineSplitter().convert(utf8.decode(res.bodyBytes));
+
+      Map<String, String> attrs(String line) => {
+        for (final m in RegExp(
+          r'([A-Z0-9-]+)=("[^"]*"|[^,]*)',
+        ).allMatches(line.substring(line.indexOf(':') + 1)))
+          m.group(1)!: m.group(2)!.replaceAll('"', ''),
+      };
+
+      final audioByGroup = <String, String>{};
+      final variants = <_HlsVariant>[];
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i].trim();
+        if (line.startsWith('#EXT-X-MEDIA:')) {
+          final a = attrs(line);
+          final group = a['GROUP-ID'], uri = a['URI'];
+          if (a['TYPE'] != 'AUDIO' || group == null || uri == null) continue;
+          if (a['DEFAULT'] == 'YES' || !audioByGroup.containsKey(group)) {
+            audioByGroup[group] = base.resolve(uri).toString();
+          }
+        } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+          var j = i + 1;
+          while (j < lines.length &&
+              (lines[j].trim().isEmpty || lines[j].trim().startsWith('#'))) {
+            j++;
+          }
+          if (j >= lines.length) break;
+          final a = attrs(line);
+          final res = (a['RESOLUTION'] ?? '').split('x');
+          variants.add(
+            _HlsVariant(
+              url: base.resolve(lines[j].trim()).toString(),
+              codecs: a['CODECS'] ?? '',
+              width: res.length == 2 ? int.tryParse(res[0]) ?? 0 : 0,
+              height: res.length == 2 ? int.tryParse(res[1]) ?? 0 : 0,
+              fps: double.tryParse(a['FRAME-RATE'] ?? '')?.round() ?? 0,
+              bandwidth: int.tryParse(a['BANDWIDTH'] ?? '') ?? 0,
+              audioGroup: a['AUDIO'],
+            ),
+          );
+          i = j;
+        }
+      }
+
+      final byHeight = <int, _HlsVariant>{};
+      for (final v in variants) {
+        final h = min(v.width, v.height); // portrait videos (Shorts)
+        if (h <= 0) continue;
+        if (v.audioGroup != null && !audioByGroup.containsKey(v.audioGroup)) {
+          continue;
+        }
+        final cur = byHeight[h];
+        if (cur == null || v.betterThan(cur)) byHeight[h] = v;
+      }
+      final heights = byHeight.keys.toList()..sort((a, b) => b - a);
+      return [
+        for (final h in heights)
+          () {
+            final v = byHeight[h]!;
+            final audio = v.audioGroup == null
+                ? null
+                : audioByGroup[v.audioGroup];
+            return StreamQuality(
+              height: h,
+              url: audio == null ? v.url : _merge(v.url, audio),
+              videoUrl: v.url,
+              audioUrl: audio,
+              detail: [
+                '${v.width}×${v.height}',
+                if (v.fps > 0) '${v.fps}fps',
+                _codecName(v.codecs),
+              ].join(' · '),
+            );
+          }(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// The video's caption tracks as WebVTT links, made-by-hand first.
+  static List<StreamSubtitle> _captionTracks(Map<String, dynamic> json) {
+    final list =
+        ((json['captions'] as Map?)?['playerCaptionsTracklistRenderer']
+                as Map?)?['captionTracks']
+            as List?;
+    if (list == null) return const [];
+    final out = <StreamSubtitle>[];
+    for (final t in list) {
+      if (t is! Map) continue;
+      final base = t['baseUrl'] as String?;
+      final lang = t['languageCode'] as String?;
+      if (base == null || lang == null) continue;
+      final name = t['name'] as Map?;
+      final label =
+          (name?['simpleText'] as String?) ??
+          ((name?['runs'] as List?)?.firstOrNull as Map?)?['text'] as String? ??
+          lang;
+      final auto = t['kind'] == 'asr';
+      out.add(
+        StreamSubtitle(
+          url: base.contains('fmt=') ? base : '$base&fmt=vtt',
+          language: lang,
+          name: auto && !label.toLowerCase().contains('auto')
+              ? '$label (auto)'
+              : label,
+          isAuto: auto,
+        ),
+      );
+    }
+    out.sort((a, b) => (a.isAuto ? 1 : 0) - (b.isAuto ? 1 : 0));
+    return out;
   }
 
   static Future<bool> _reachable(
     http.Client client,
     String url,
-    String userAgent,
-  ) async {
+    String userAgent, {
+    int offset = 0,
+  }) async {
     try {
       final req = http.Request('GET', Uri.parse(url))
-        ..headers['Range'] = 'bytes=0-0'
+        ..headers['Range'] = 'bytes=$offset-${offset + 1023}'
         ..headers['User-Agent'] = userAgent;
       final res = await client.send(req).timeout(_timeout);
       unawaited(res.stream.drain<void>().catchError((_) {}));
@@ -437,6 +646,8 @@ class NetworkResolver {
             StreamQuality(
               height: h,
               url: _merge(v.url.toString(), audio.url.toString()),
+              videoUrl: v.url.toString(),
+              audioUrl: audio.url.toString(),
               detail: [
                 '${v.videoResolution.width}×${v.videoResolution.height}',
                 if (fps > 0) '${fps}fps',
@@ -456,6 +667,10 @@ class NetworkResolver {
           author: video.author,
           qualities: qualities,
           fallbackUrl: fallbackUrl,
+          audioUrl: audio?.url.toString(),
+          castUrl: fallbackUrl,
+          videoId: videoId.value,
+          chapters: parseChapters(video.description),
         );
       }
 
@@ -505,6 +720,18 @@ class ResolvedStream {
   /// Low quality single-file stream used if the HD streams fail to open.
   final String? fallbackUrl;
 
+  /// Sound only (audio-only mode), when the source offers it separately.
+  final String? audioUrl;
+
+  /// One link a TV can open by itself (no edl:// merge), for casting.
+  final String? castUrl;
+
+  /// YouTube video id (SponsorBlock), null for other links.
+  final String? videoId;
+
+  final List<StreamSubtitle> subtitles;
+  final List<StreamChapter> chapters;
+
   ResolvedStream({
     required this.streamUrl,
     required this.title,
@@ -514,7 +741,58 @@ class ResolvedStream {
     this.audioOnly = false,
     this.qualities = const [],
     this.fallbackUrl,
+    this.audioUrl,
+    this.castUrl,
+    this.videoId,
+    this.subtitles = const [],
+    this.chapters = const [],
   });
+}
+
+/// A subtitle file offered by the source (YouTube captions).
+class StreamSubtitle {
+  final String url;
+  final String language; // "en", "pt-BR"
+  final String name;
+  final bool isAuto; // speech recognition
+
+  const StreamSubtitle({
+    required this.url,
+    required this.language,
+    required this.name,
+    this.isAuto = false,
+  });
+}
+
+/// A named section of a video.
+class StreamChapter {
+  final Duration start;
+  final String title;
+  const StreamChapter(this.start, this.title);
+}
+
+/// Chapters from a YouTube description: lines that start (or end) with a
+/// timestamp. YouTube's own rule: at least three, the first at 0:00.
+List<StreamChapter> parseChapters(String? description) {
+  if (description == null || description.isEmpty) return const [];
+  final re = RegExp(
+    r'^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|.]?\s*(.+?)\s*$',
+  );
+  final out = <StreamChapter>[];
+  for (final line in description.split('\n')) {
+    final m = re.firstMatch(line);
+    if (m == null) continue;
+    final parts = m.group(1)!.split(':').map(int.parse).toList();
+    var secs = 0;
+    for (final p in parts) {
+      secs = secs * 60 + p;
+    }
+    final start = Duration(seconds: secs);
+    if (out.isNotEmpty && start <= out.last.start) continue;
+    out.add(StreamChapter(start, m.group(2)!));
+  }
+  if (out.length < 3 || out.first.start != Duration.zero) return const [];
+  return out;
 }
 
 /// Resolution failed for a reason worth showing to the user.
@@ -526,6 +804,14 @@ class StreamResolveException implements Exception {
   String toString() => message;
 }
 
+/// YouTube refuses to give this app working links for the video (bot check
+/// / proof-of-origin token). YouTube's embedded player can still play it.
+class YouTubeBlockedException extends StreamResolveException {
+  final String? videoId;
+  const YouTubeBlockedException({this.videoId})
+    : super('YouTube refused the stream links.');
+}
+
 /// One entry of the player API's formats / adaptiveFormats lists.
 class _YtFormat {
   final String url;
@@ -535,6 +821,7 @@ class _YtFormat {
   final int height;
   final int fps;
   final int bitrate;
+  final int contentLength;
   final bool isDefaultAudio;
   final bool isDrc;
 
@@ -546,6 +833,7 @@ class _YtFormat {
     required this.height,
     required this.fps,
     required this.bitrate,
+    required this.contentLength,
     required this.isDefaultAudio,
     required this.isDrc,
   });
@@ -574,6 +862,7 @@ class _YtFormat {
       height: asInt(f['height']),
       fps: asInt(f['fps']),
       bitrate: asInt(f['bitrate']),
+      contentLength: asInt(f['contentLength']),
       isDefaultAudio: track == null || track['audioIsDefault'] == true,
       isDrc: f['isDrc'] == true,
     );
@@ -586,5 +875,36 @@ class _YtFormat {
     if (ca != cb) return ca < cb;
     if (fps != other.fps) return fps > other.fps;
     return bitrate > other.bitrate;
+  }
+}
+
+/// One #EXT-X-STREAM-INF entry of an HLS master playlist.
+class _HlsVariant {
+  final String url;
+  final String codecs; // "avc1.640028,mp4a.40.2"
+  final int width;
+  final int height;
+  final int fps;
+  final int bandwidth;
+  final String? audioGroup;
+
+  _HlsVariant({
+    required this.url,
+    required this.codecs,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.bandwidth,
+    required this.audioGroup,
+  });
+
+  /// Most compatible codec, then higher frame rate, then higher bitrate
+  /// (a better audio track for the same picture).
+  bool betterThan(_HlsVariant other) {
+    final ca = NetworkResolver._codecRank(codecs);
+    final cb = NetworkResolver._codecRank(other.codecs);
+    if (ca != cb) return ca < cb;
+    if (fps != other.fps) return fps > other.fps;
+    return bandwidth > other.bandwidth;
   }
 }

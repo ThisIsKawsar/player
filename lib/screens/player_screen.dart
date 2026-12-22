@@ -7,12 +7,19 @@ import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
 import 'package:screen_brightness/screen_brightness.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'package:cached_network_image/cached_network_image.dart';
 
 import '../models/media_item.dart';
+import '../providers/cast_controller.dart';
 import '../providers/library_provider.dart';
 import '../providers/player_provider.dart';
+import '../providers/resume_store.dart';
+import '../utils/network_resolver.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/player_controls.dart';
+import '../widgets/network_player_sheets.dart';
 import '../widgets/player_gestures.dart';
 import '../widgets/playora_player_sheets.dart';
 import '../widgets/playora_ui.dart';
@@ -46,6 +53,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Orientation
   static const _poseChannel = EventChannel('playora/device_orientation');
+  static const _displayChannel = MethodChannel('playora/display');
+  bool? _appliedFillNotch;
   _OrientationOverride? _override;
   bool? _appliedAutoRotate;
   _Pose? _pose;
@@ -63,9 +72,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _brightnessChanged = false;
   bool _showBrightness = false;
   bool _showVolume = false;
-  bool _showSpeed = false;
-  double _speedStart = 1.0;
-  double _speedAccum = 0;
   Timer? _indicatorTimer;
 
   // Pinch zoom & pan
@@ -76,6 +82,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Track changes
   String? _lastItemPath;
+  String? _externalOpenedFor;
   Timer? _subSuggestTimer;
 
   @override
@@ -141,6 +148,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_lastZoomMode != _player.zoom) {
       _lastZoomMode = _player.zoom;
       _resetPinch();
+    }
+    // YouTube refused the links: switch to its player once per video.
+    final failed = _player.currentItem;
+    if (failed != null &&
+        _player.error != null &&
+        NetworkResolver.isYouTube(failed.path) &&
+        _externalOpenedFor != failed.path) {
+      _externalOpenedFor = failed.path;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openInYouTube());
     }
     if (_player.noSubtitlesFound && _subSuggestTimer == null) {
       _subSuggestTimer = Timer(const Duration(seconds: 8), () {
@@ -211,6 +227,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (listEquals(_appliedOrientations, target)) return;
     _appliedOrientations = target;
     SystemChrome.setPreferredOrientations(target);
+  }
+
+  /// Lets the window draw beside the camera cutout (Android 9–14; newer
+  /// versions always do, and the padding in [build] keeps the video out
+  /// of it when the setting is off).
+  void _applyNotch(bool fill) {
+    if (_appliedFillNotch == fill) return;
+    _appliedFillNotch = fill;
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    _displayChannel
+        .invokeMethod('setCutoutMode', {'fill': fill})
+        .catchError((_) {});
   }
 
   void _toggleFullscreen() {
@@ -303,7 +331,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         setState(() {
           _showBrightness = false;
           _showVolume = false;
-          _showSpeed = false;
         });
       }
     });
@@ -321,19 +348,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _adjustVolume(double delta) {
     _player.setVolume(_player.volume + delta);
     _flashIndicator(() => _showVolume = true);
-  }
-
-  void _onSpeedStart() {
-    _speedStart = _player.speed;
-    _speedAccum = 0;
-  }
-
-  void _onSpeedDelta(double delta) {
-    _speedAccum += delta;
-    final raw = (_speedStart + _speedAccum * 3).clamp(0.25, 4.0);
-    final rounded = (raw * 20).round() / 20; // 0.05 steps
-    if ((rounded - _player.speed).abs() >= 0.01) _player.setSpeed(rounded);
-    _flashIndicator(() => _showSpeed = true);
   }
 
   void _onSeekStart() {
@@ -408,6 +422,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_brightnessChanged) {
       ScreenBrightness().resetScreenBrightness().catchError((_) {});
     }
+    if (_appliedFillNotch == true &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      _displayChannel
+          .invokeMethod('setCutoutMode', {'fill': false})
+          .catchError((_) {});
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     super.dispose();
@@ -426,6 +446,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final settings = context.watch<SettingsProvider>().settings;
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    _applyNotch(settings.fillNotch);
+    final notchPadding = settings.fillNotch
+        ? EdgeInsets.zero
+        : MediaQuery.viewPaddingOf(context);
 
     return PopScope(
       canPop: !_isLocked,
@@ -450,28 +474,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: CircularProgressIndicator(color: Colors.white),
                   );
                 }
-                return ClipRect(
-                  child: Transform.translate(
-                    offset: _pan,
-                    child: Transform.scale(
-                      scale: _pinchScale,
-                      child: Video(
-                        controller: controller,
-                        controls: NoVideoControls,
-                        fit: _fitFor(v.$2),
-                        aspectRatio: v.$3.ratio,
-                        fill: Colors.black,
-                        pauseUponEnteringBackgroundMode: false,
-                        resumeUponEnteringForegroundMode: false,
-                        subtitleViewConfiguration: SubtitleViewConfiguration(
-                          style: TextStyle(
-                            height: 1.4,
-                            fontSize: settings.subtitleSize.fontSize,
-                            fontWeight: settings.subtitleBold
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: Colors.white,
-                            backgroundColor: const Color(0xAA000000),
+                return Padding(
+                  padding: notchPadding,
+                  child: ClipRect(
+                    child: Transform.translate(
+                      offset: _pan,
+                      child: Transform.scale(
+                        scale: _pinchScale,
+                        child: Video(
+                          controller: controller,
+                          controls: NoVideoControls,
+                          fit: _fitFor(v.$2),
+                          aspectRatio: v.$3.ratio,
+                          fill: Colors.black,
+                          pauseUponEnteringBackgroundMode: false,
+                          resumeUponEnteringForegroundMode: false,
+                          subtitleViewConfiguration: SubtitleViewConfiguration(
+                            style: TextStyle(
+                              height: 1.4,
+                              fontSize: settings.subtitleSize.fontSize,
+                              fontWeight: settings.subtitleBold
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: Colors.white,
+                              backgroundColor: const Color(0xAA000000),
+                            ),
                           ),
                         ),
                       ),
@@ -488,7 +515,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               brightnessEnabled: settings.gestureBrightness,
               volumeEnabled: settings.gestureVolume,
               seekEnabled: settings.gestureSeek,
-              speedEnabled: settings.gestureSpeed,
               zoomEnabled: settings.gestureZoom,
               holdEnabled: settings.holdFor2x,
               doubleTapEnabled: settings.doubleTapSeek,
@@ -501,9 +527,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
               onBrightnessDelta: _adjustBrightness,
               onVolumeDelta: _adjustVolume,
-              onSpeedStart: _onSpeedStart,
-              onSpeedDelta: _onSpeedDelta,
-              onSpeedEnd: () {},
               onSeekStart: _onSeekStart,
               onSeekDelta: _onSeekDelta,
               onSeekEnd: _onSeekEnd,
@@ -555,6 +578,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         child: Center(child: _Pill(text: '2x  ▶▶')),
                       ),
                     ),
+                  if (p.audioOnly && !p.isResolving)
+                    IgnorePointer(
+                      child: _AudioOnlyArt(
+                        thumbnailUrl: p.resolvedStream?.thumbnailUrl,
+                        title: p.currentItem?.title ?? '',
+                      ),
+                    ),
+                  if (p.skipNotice != null)
+                    Positioned(
+                      top: 56,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: _SkipNotice(
+                            key: ValueKey(p.skipNoticeId),
+                            text: p.skipNotice!,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (p.noSubtitlesFound && !_isLocked)
                     Positioned(
                       left: 16,
@@ -565,6 +609,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (p.error != null) _errorCard(p),
                 ],
               ),
+            ),
+
+            // Casting to a TV
+            Consumer<CastController>(
+              builder: (_, cast, __) => !cast.isCasting
+                  ? const SizedBox.shrink()
+                  : IgnorePointer(
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.88),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.cast_connected_rounded,
+                                color: Colors.white,
+                                size: 54,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                cast.starting
+                                    ? 'Connecting to ${cast.device?.name}…'
+                                    : 'Playing on ${cast.device?.name}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Tap the cast button for the remote',
+                                style: TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
             ),
 
             // Indicators
@@ -609,15 +695,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               ),
-            if (_showSpeed)
-              IgnorePointer(
-                child: Center(
-                  child: Selector<PlayerProvider, double>(
-                    selector: (_, p) => p.speed,
-                    builder: (_, s, __) => _Pill(text: fmtSpeed(s), big: true),
-                  ),
-                ),
-              ),
             if (_seeking)
               IgnorePointer(
                 child: Center(
@@ -645,6 +722,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onOpenSubtitles: () => showSubtitlesSheet(context),
                 onOpenAudio: () => showAudioDecoderSheet(context),
                 onOpenQuality: () => showQualitySheet(context),
+                onOpenCast: () => showCastSheet(context),
+                onOpenChapters: () => showChaptersSheet(context),
                 onInteraction: _startHideTimer,
               ),
 
@@ -721,6 +800,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// A YouTube video Playora can't play: hand it to the YouTube app (or
+  /// the browser when it isn't installed), at the point the user reached,
+  /// and close the player.
+  Future<void> _openInYouTube() async {
+    final item = _player.currentItem;
+    if (!mounted || item == null) return;
+    final at = context.read<ResumeStore>().position(item.path);
+    final id = NetworkResolver.youTubeVideoId(item.path);
+    final uri = id == null
+        ? Uri.parse(item.path)
+        : Uri.https('www.youtube.com', '/watch', {
+            'v': id,
+            if (at.inSeconds > 5) 't': '${at.inSeconds}s',
+          });
+    bool opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!opened || !mounted) return; // error card keeps its button
+    await _player.stop();
+    if (mounted) Navigator.maybePop(context);
+  }
+
   Widget _errorCard(PlayerProvider p) {
     final err = p.error!;
     return Center(
@@ -767,11 +869,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: p.retryWithSoftware,
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Retry (SW)'),
-                ),
+                if (p.currentItem != null &&
+                    NetworkResolver.isYouTube(p.currentItem!.path))
+                  FilledButton.icon(
+                    onPressed: _openInYouTube,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Open in YouTube'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: p.retryWithSoftware,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Retry (SW)'),
+                  ),
               ],
             ),
           ],
@@ -785,25 +895,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
 class _Pill extends StatelessWidget {
   final String text;
-  final bool big;
-  const _Pill({required this.text, this.big = false});
+  const _Pill({required this.text});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: big ? 22 : 14,
-        vertical: big ? 12 : 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         text,
-        style: TextStyle(
+        style: const TextStyle(
           color: Colors.white,
-          fontSize: big ? 22 : 13,
+          fontSize: 13,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -923,6 +1029,110 @@ class _SeekPreview extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Shown instead of the (absent) picture in audio-only mode.
+class _AudioOnlyArt extends StatelessWidget {
+  final String? thumbnailUrl;
+  final String title;
+  const _AudioOnlyArt({required this.thumbnailUrl, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              width: 220,
+              height: 124,
+              child: thumbnailUrl == null
+                  ? const ColoredBox(
+                      color: Colors.white10,
+                      child: Icon(
+                        Icons.headphones_rounded,
+                        color: Colors.white54,
+                        size: 54,
+                      ),
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: thumbnailUrl!,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, __, ___) =>
+                          const ColoredBox(color: Colors.white10),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.headphones_rounded, color: Colors.white70, size: 16),
+              SizedBox(width: 6),
+              Text(
+                'Audio only',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Skipped sponsor" pill that fades out after a few seconds.
+class _SkipNotice extends StatefulWidget {
+  final String text;
+  const _SkipNotice({super.key, required this.text});
+
+  @override
+  State<_SkipNotice> createState() => _SkipNoticeState();
+}
+
+class _SkipNoticeState extends State<_SkipNotice> {
+  bool _visible = true;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _visible = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      opacity: _visible ? 1 : 0,
+      duration: const Duration(milliseconds: 300),
+      child: _Pill(text: '⏭  ${widget.text}'),
     );
   }
 }

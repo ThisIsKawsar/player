@@ -45,7 +45,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onOpenNetwork: () => _goTo(2),
                 ),
                 const FoldersTab(),
-                const NetworkStreamScreen(),
+                NetworkStreamScreen(active: _navIndex == 2),
                 const SettingsScreen(),
               ],
             ),

@@ -57,6 +57,8 @@ dependencies:
   path: ^1.9.0
   mime: ^2.0.0
   uuid: ^4.4.2
+  connectivity_plus: ^7.3.1
+  xml: ^6.6.1
 
 dev_dependencies:
   flutter_test:

@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'dart:convert';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/media_item.dart';
 import '../utils/network_resolver.dart';
+import 'network_library.dart';
 import 'resume_store.dart';
 import 'settings_provider.dart';
 
@@ -17,9 +22,10 @@ import 'settings_provider.dart';
 /// the video surface never ends up bound to a disposed player (decoder
 /// changes are applied live through mpv properties instead of re-creating).
 class PlayerProvider extends ChangeNotifier {
-  PlayerProvider(this._resume);
+  PlayerProvider(this._resume, this._network);
 
   final ResumeStore _resume;
+  final NetworkLibrary _network;
   final _rng = Random();
 
   Player? _player;
@@ -65,6 +71,14 @@ class PlayerProvider extends ChangeNotifier {
   bool _useFallback = false;
   List<VideoTrack> _videoTracks = [];
   VideoTrack? _currentVideo;
+  bool _audioOnly = false;
+  bool _onMobileData = false;
+
+  // YouTube extras
+  List<StreamChapter> _chapters = const [];
+  List<_SkipSegment> _skipSegments = const [];
+  String? _skipNotice;
+  int _skipNoticeId = 0;
 
   // Tracks
   List<AudioTrack> _audioTracks = [];
@@ -115,6 +129,44 @@ class PlayerProvider extends ChangeNotifier {
   AudioTrack? get currentAudioTrack => _currentAudio;
   SubtitleTrack? get currentSubtitleTrack => _currentSubtitle;
   bool get audioDisabled => _currentAudio?.id == 'no';
+
+  // ── Network extras ────────────────────────────────────────────────────
+  /// What the resolver found for the current network item (null for local
+  /// files and before it finishes).
+  ResolvedStream? get resolvedStream =>
+      _resolvedFor != null && _resolvedFor == currentItem?.path
+      ? _resolved
+      : null;
+
+  bool get isNetworkItem => _isNetworkItem;
+
+  bool get audioOnly => _audioOnly && _isNetworkItem;
+  bool get onMobileData => _onMobileData;
+
+  /// Chapters of the current video (YouTube description), oldest first.
+  List<StreamChapter> get chapters => _isNetworkItem ? _chapters : const [];
+
+  /// Chapter playing now, or null.
+  StreamChapter? get currentChapter {
+    StreamChapter? cur;
+    for (final c in chapters) {
+      if (c.start <= _position) cur = c;
+    }
+    return cur;
+  }
+
+  /// Message after a SponsorBlock skip; [skipNoticeId] changes each time.
+  String? get skipNotice => _skipNotice;
+  int get skipNoticeId => _skipNoticeId;
+
+  /// A link a TV can open for the current item, or null (local files and
+  /// merged streams the TV couldn't play).
+  String? get castUrl {
+    final item = currentItem;
+    if (item == null || !_isNetworkItem) return null;
+    if (NetworkResolver.isYouTube(item.path)) return resolvedStream?.castUrl;
+    return item.path.startsWith('http') ? item.path : null;
+  }
 
   // ── Quality (network streams) ─────────────────────────────────────────
   bool get _isNetworkItem {
@@ -259,6 +311,7 @@ class PlayerProvider extends ChangeNotifier {
       }),
       player.stream.position.listen((v) {
         _position = v;
+        _checkSkipSegments(v);
         if ((v - _lastSaved).abs() > const Duration(seconds: 5)) {
           _lastSaved = v;
           saveProgress();
@@ -310,6 +363,10 @@ class PlayerProvider extends ChangeNotifier {
     // HLS: start on the highest-bitrate variant (the quality menu can
     // switch to any other variant afterwards).
     await _setProperty('hls-bitrate', 'max');
+    // YouTube's HLS audio segments are AAC files named "seg.ts"; FFmpeg
+    // 7.1+ refuses them unless the extension check is relaxed. Older
+    // FFmpeg builds ignore the unknown option.
+    await _setProperty('demuxer-lavf-o', 'extension_picky=0');
     // "SW audio decoder": decode & downmix to stereo in software, which
     // fixes silent/garbled multichannel tracks on phone speakers.
     await _setProperty('audio-channels', _swAudio ? 'stereo' : 'auto-safe');
@@ -333,6 +390,8 @@ class PlayerProvider extends ChangeNotifier {
     _subtitleDelayMs = prefs.subtitleDelay;
     _holdingSpeed = false;
     _qualityCap = prefs.streamQuality;
+    _audioOnly = prefs.networkAudioOnly;
+    await _applyDataSaver(prefs);
 
     saveProgress();
     _ensurePlayer();
@@ -375,6 +434,9 @@ class PlayerProvider extends ChangeNotifier {
     _subtitleTracks = [];
     _videoTracks = [];
     _currentVideo = null;
+    _chapters = const [];
+    _skipSegments = const [];
+    _skipNotice = null;
     _needsTrackAutoSelect = true;
     _position = Duration.zero;
     _duration = item.duration ?? Duration.zero;
@@ -403,6 +465,13 @@ class PlayerProvider extends ChangeNotifier {
         } catch (error) {
           if (token != _openToken) return;
           _isResolving = false;
+          if (error is YouTubeBlockedException) {
+            _error =
+                'YouTube only lets its own app stream this video. '
+                'Opening it in YouTube…';
+            notifyListeners();
+            return;
+          }
           _error = NetworkResolver.isYouTube(item.path)
               ? 'Could not resolve this YouTube video. Check your connection and try again. $error'
               : 'Could not prepare this network stream. $error';
@@ -415,6 +484,18 @@ class PlayerProvider extends ChangeNotifier {
         if (resolved != null) {
           _resolvedFor = item.path;
           _resolvedAt = DateTime.now();
+          unawaited(
+            _network.updateDetails(
+              item.path,
+              title: resolved.title,
+              author: resolved.author,
+              thumbnailUrl: resolved.thumbnailUrl,
+              isLive: resolved.isLive,
+            ),
+          );
+          if (resolved.title?.isNotEmpty ?? false) {
+            _queue[_currentIndex] = item.copyWith(title: resolved.title);
+          }
         }
       }
       final r = _resolved;
@@ -425,10 +506,16 @@ class PlayerProvider extends ChangeNotifier {
       }
       if (r != null) {
         url = r.streamUrl;
-        if (_useFallback && r.fallbackUrl != null) {
+        if (_audioOnly && r.audioUrl != null) {
+          url = r.audioUrl!;
+        } else if (_useFallback && r.fallbackUrl != null) {
           url = r.fallbackUrl!;
         } else if (r.qualities.isNotEmpty) {
           url = pickByCap(r.qualities, (q) => q.height, _qualityCap)!.url;
+        }
+        _chapters = r.chapters;
+        if (_prefs.sponsorBlock && r.videoId != null && !r.isLive) {
+          unawaited(_loadSkipSegments(r.videoId!, token));
         }
       }
     } else {
@@ -445,8 +532,27 @@ class PlayerProvider extends ChangeNotifier {
     final ready = player.stream.duration
         .firstWhere((d) => d > Duration.zero)
         .timeout(const Duration(seconds: 20));
+    // Custom headers apply to plain network links; YouTube links are
+    // signed for mpv's defaults.
+    final isNet = item.type == MediaType.network || item.isNetwork;
+    final headers = isNet && !NetworkResolver.isYouTube(item.path)
+        ? _network.headers
+        : const StreamHeaders();
+    final ua = headers.userAgent.trim();
+    await _setProperty('user-agent', ua.isEmpty ? 'libmpv' : ua);
+    await _setProperty('referrer', headers.referer.trim());
+    // Audio-only for streams that can't be split: skip video decoding.
+    await _setProperty('vid', isNet && _audioOnly ? 'no' : 'auto');
+    final fields = {
+      for (final l in headers.fieldLines)
+        l.substring(0, l.indexOf(':')).trim(): l
+            .substring(l.indexOf(':') + 1)
+            .trim(),
+    };
     try {
-      await player.open(Media(url));
+      await player.open(
+        Media(url, httpHeaders: fields.isEmpty ? null : fields),
+      );
     } catch (e) {
       _error = e.toString();
       notifyListeners();
@@ -466,6 +572,7 @@ class PlayerProvider extends ChangeNotifier {
       // call and reset hwdec, so re-apply non-default choices once loaded.
       if (!_hardware || _swAudio) await _applyDecoder();
       if (at > Duration.zero) await _player?.seek(at);
+      await _addStreamSubtitles(token);
     } catch (_) {
       // Live streams / unknown duration: nothing to resume.
     }
@@ -586,6 +693,125 @@ class PlayerProvider extends ChangeNotifier {
       return;
     }
     if (_prefs.autoPlayNext && hasNext) playNext();
+  }
+
+  // ── Network extras ───────────────────────────────────────────────────
+  /// On mobile data, caps the quality at the data-saver setting.
+  Future<void> _applyDataSaver(PlayerSettings prefs) async {
+    _onMobileData = false;
+    try {
+      final types = await Connectivity().checkConnectivity();
+      _onMobileData =
+          types.contains(ConnectivityResult.mobile) &&
+          !types.contains(ConnectivityResult.wifi) &&
+          !types.contains(ConnectivityResult.ethernet);
+    } catch (_) {}
+    final cap = prefs.mobileDataQuality;
+    if (_onMobileData && cap > 0) {
+      final current = _qualityCap <= 0 ? kAutoQualityCap : _qualityCap;
+      if (current > cap) _qualityCap = cap;
+    }
+  }
+
+  /// Switches the current network stream between sound only and video.
+  Future<void> setAudioOnly(bool v) async {
+    if (_audioOnly == v) return;
+    _audioOnly = v;
+    notifyListeners();
+    if (_isNetworkItem) await _openCurrent(startAt: _position);
+  }
+
+  /// Adds the source's captions (YouTube) as subtitle tracks and picks the
+  /// preferred language among them.
+  Future<void> _addStreamSubtitles(int token) async {
+    final r = resolvedStream;
+    final platform = _player?.platform;
+    if (r == null || r.subtitles.isEmpty || _audioOnly) return;
+    if (platform is! NativePlayer) return;
+    final codes = kLanguages[_prefs.subtitleLanguage] ?? const [];
+    StreamSubtitle? pick;
+    for (final sub in r.subtitles.take(30)) {
+      if (token != _openToken) return;
+      try {
+        await (platform as dynamic).command([
+          'sub-add',
+          sub.url,
+          'auto',
+          sub.name,
+          sub.language,
+        ]);
+      } catch (e) {
+        debugPrint('sub-add failed: $e');
+      }
+      final lang = sub.language.toLowerCase().split('-').first;
+      if (pick == null && codes.contains(lang)) pick = sub;
+    }
+    if (pick == null || token != _openToken) return;
+    // Tracks list updates asynchronously: wait for the added ones.
+    for (var i = 0; i < 20 && token == _openToken; i++) {
+      final match = _subtitleTracks.where((t) => t.title == pick!.name);
+      if (match.isNotEmpty) {
+        await _player?.setSubtitleTrack(match.first);
+        _noSubtitlesFound = false;
+        notifyListeners();
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  Future<void> _loadSkipSegments(String videoId, int token) async {
+    try {
+      final cats = jsonEncode([
+        'sponsor',
+        'selfpromo',
+        'interaction',
+        'intro',
+        'outro',
+        'music_offtopic',
+      ]);
+      final res = await http
+          .get(
+            Uri.parse(
+              'https://sponsor.ajay.app/api/skipSegments'
+              '?videoID=$videoId&categories=${Uri.encodeComponent(cats)}',
+            ),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200 || token != _openToken) return;
+      final list = jsonDecode(res.body) as List;
+      _skipSegments = [
+        for (final e in list)
+          if (e is Map &&
+              e['actionType'] == 'skip' &&
+              e['segment'] is List &&
+              (e['segment'] as List).length == 2)
+            _SkipSegment(
+              Duration(milliseconds: ((e['segment'][0] as num) * 1000).round()),
+              Duration(milliseconds: ((e['segment'][1] as num) * 1000).round()),
+              '${e['category']}',
+            ),
+      ];
+    } catch (_) {
+      // No segments (404) or no connection: nothing to skip.
+    }
+  }
+
+  void _checkSkipSegments(Duration pos) {
+    if (_skipSegments.isEmpty || !_isPlaying) return;
+    for (final seg in _skipSegments) {
+      if (seg.skipped) continue;
+      // Only when playback runs into it, not after a seek far inside.
+      if (pos >= seg.start &&
+          pos < seg.start + const Duration(seconds: 2) &&
+          seg.end - pos > const Duration(seconds: 1)) {
+        seg.skipped = true;
+        _skipNotice = 'Skipped ${seg.label}';
+        _skipNoticeId++;
+        unawaited(_player?.seek(seg.end));
+        return;
+      }
+    }
   }
 
   void saveProgress() {
@@ -805,4 +1031,24 @@ class QualityChoice {
     required this.label,
     required this.detail,
   });
+}
+
+/// A SponsorBlock segment of the current video.
+class _SkipSegment {
+  final Duration start;
+  final Duration end;
+  final String category;
+  bool skipped = false;
+
+  _SkipSegment(this.start, this.end, this.category);
+
+  String get label => switch (category) {
+    'sponsor' => 'sponsor',
+    'selfpromo' => 'self-promotion',
+    'interaction' => 'subscribe reminder',
+    'intro' => 'intro',
+    'outro' => 'outro',
+    'music_offtopic' => 'non-music part',
+    _ => 'segment',
+  };
 }

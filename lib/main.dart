@@ -4,7 +4,10 @@ import 'package:media_kit/media_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
+import 'providers/cast_controller.dart';
+import 'providers/download_manager.dart';
 import 'providers/library_provider.dart';
+import 'providers/network_library.dart';
 import 'providers/player_provider.dart';
 import 'providers/resume_store.dart';
 import 'providers/settings_provider.dart';
@@ -31,6 +34,7 @@ void main() async {
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
   final resume = ResumeStore();
+  final network = NetworkLibrary();
   runApp(
     MultiProvider(
       providers: [
@@ -38,7 +42,10 @@ void main() async {
         ChangeNotifierProvider(create: (_) => SettingsProvider()),
         ChangeNotifierProvider(create: (_) => LibraryProvider()),
         ChangeNotifierProvider.value(value: resume),
-        ChangeNotifierProvider(create: (_) => PlayerProvider(resume)),
+        ChangeNotifierProvider.value(value: network),
+        ChangeNotifierProvider(create: (_) => DownloadManager()),
+        ChangeNotifierProvider(create: (_) => CastController()),
+        ChangeNotifierProvider(create: (_) => PlayerProvider(resume, network)),
       ],
       child: const PlayerApp(),
     ),
@@ -79,7 +86,8 @@ class _PlayerAppState extends State<PlayerApp> with WidgetsBindingObserver {
       case AppLifecycleState.detached:
         player.saveProgress();
         if (item == null) return;
-        if (settings.backgroundPlay) {
+        // Audio-only network streams keep playing like a music app.
+        if (settings.backgroundPlay || player.audioOnly) {
           if (player.isPlaying) BackgroundAudioService.start(item.title);
         } else {
           player.pause(); // explicit pause, never a toggle
