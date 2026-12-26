@@ -466,9 +466,7 @@ class PlayerProvider extends ChangeNotifier {
           if (token != _openToken) return;
           _isResolving = false;
           if (error is YouTubeBlockedException) {
-            _error =
-                'YouTube only lets its own app stream this video. '
-                'Opening it in YouTube…';
+            _error = 'YouTube only lets its own app stream this video.';
             notifyListeners();
             return;
           }

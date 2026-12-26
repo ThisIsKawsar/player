@@ -82,7 +82,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Track changes
   String? _lastItemPath;
-  String? _externalOpenedFor;
+
+  /// The YouTube link the "Open in YouTube?" dialog was last shown for.
+  String? _youTubePromptedFor;
   Timer? _subSuggestTimer;
 
   @override
@@ -149,14 +151,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _lastZoomMode = _player.zoom;
       _resetPinch();
     }
-    // YouTube refused the links: switch to its player once per video.
+    // A YouTube link failed: ask once per video whether to open it in
+    // YouTube instead.
     final failed = _player.currentItem;
     if (failed != null &&
         _player.error != null &&
         NetworkResolver.isYouTube(failed.path) &&
-        _externalOpenedFor != failed.path) {
-      _externalOpenedFor = failed.path;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _openInYouTube());
+        _youTubePromptedFor != failed.path) {
+      _youTubePromptedFor = failed.path;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _confirmOpenInYouTube(failed.path),
+      );
     }
     if (_player.noSubtitlesFound && _subSuggestTimer == null) {
       _subSuggestTimer = Timer(const Duration(seconds: 8), () {
@@ -798,6 +803,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     );
+  }
+
+  /// Asks whether to open the YouTube video at [path] in YouTube, since it
+  /// can't be played here. Declining leaves the error card, which keeps its
+  /// "Open in YouTube" button.
+  Future<void> _confirmOpenInYouTube(String path) async {
+    if (!mounted) return;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.smart_display_rounded, color: Colors.redAccent),
+        title: const Text("Can't play this video"),
+        content: const Text(
+          'This YouTube video could not be played here. '
+          'Do you want to open it in YouTube?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Open in YouTube'),
+          ),
+        ],
+      ),
+    );
+    // Skip if the user moved on to another video while the dialog was open.
+    if (open == true && mounted && _player.currentItem?.path == path) {
+      await _openInYouTube();
+    }
   }
 
   /// A YouTube video Playora can't play: hand it to the YouTube app (or

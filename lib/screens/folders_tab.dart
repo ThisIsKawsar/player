@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -83,49 +84,14 @@ class _FoldersTabState extends State<FoldersTab> {
     _prefs.saveSort(s);
   }
 
-  /// Ascending comparison of two folders by the current field; ties fall
-  /// back to the name so the order is stable.
-  int _compareFolders(
-    String a,
-    String b,
-    Map<String, List<MediaItem>> folders,
-  ) {
-    int byName() => compareNatural(a, b);
-    final ia = folders[a]!, ib = folders[b]!;
-    final int r = switch (_sort.field) {
-      SortField.name => byName(),
-      // Lists are newest-first, so .first is the folder's latest video.
-      SortField.date => (ia.first.lastModified ?? DateTime(0)).compareTo(
-        ib.first.lastModified ?? DateTime(0),
-      ),
-      SortField.size => _folderBytes(ia).compareTo(_folderBytes(ib)),
-      SortField.count => ia.length.compareTo(ib.length),
-      SortField.duration => _folderDuration(ia).compareTo(_folderDuration(ib)),
-    };
-    return r != 0 ? _sort.apply(r) : byName();
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final lib = context.watch<LibraryProvider>();
 
-    final Map<String, List<MediaItem>> folders = {};
-    for (final v in lib.videos) {
-      final parts = v.path.split('/');
-      final folder = parts.length > 1 ? parts[parts.length - 2] : 'Videos';
-      folders.putIfAbsent(folder, () => []).add(v);
-    }
-    // Newest video first inside each folder: it becomes the folder cover.
-    for (final l in folders.values) {
-      l.sort(
-        (a, b) => (b.lastModified ?? DateTime(0)).compareTo(
-          a.lastModified ?? DateTime(0),
-        ),
-      );
-    }
-    final folderNames = folders.keys.toList()
-      ..sort((a, b) => _compareFolders(a, b, folders));
+    // Top level of each storage volume; subfolders open from there.
+    final folders = _childFolders(lib.videos, null)
+      ..sort((a, b) => _compareFolders(a, b, _sort));
 
     return SafeArea(
       bottom: false,
@@ -147,9 +113,9 @@ class _FoldersTabState extends State<FoldersTab> {
                           letterSpacing: -0.4,
                         ),
                       ),
-                      if (folderNames.isNotEmpty)
+                      if (folders.isNotEmpty)
                         Text(
-                          '${folderNames.length} folders · '
+                          '${folders.length} folders · '
                           '${lib.videos.length} videos',
                           style: TextStyle(
                             fontSize: 12.5,
@@ -184,13 +150,13 @@ class _FoldersTabState extends State<FoldersTab> {
           ),
           const SizedBox(height: 6),
           Expanded(
-            child: lib.isScanning && folderNames.isEmpty
+            child: lib.isScanning && folders.isEmpty
                 ? const EmptyState(
                     icon: Icons.folder_open_rounded,
                     title: 'Finding your folders...',
                     message: 'Scanning this device for videos',
                   )
-                : folderNames.isEmpty
+                : folders.isEmpty
                 ? _empty(context, lib)
                 : _grid
                 ? GridView.builder(
@@ -202,25 +168,25 @@ class _FoldersTabState extends State<FoldersTab> {
                           crossAxisSpacing: 14,
                           childAspectRatio: 1.05,
                         ),
-                    itemCount: folderNames.length,
+                    itemCount: folders.length,
                     itemBuilder: (context, i) {
-                      final name = folderNames[i];
+                      final f = folders[i];
                       return _FolderGridTile(
-                        name: name,
-                        items: folders[name]!,
-                        onTap: () => _openFolder(context, name),
+                        name: f.name,
+                        items: f.items,
+                        onTap: () => _openFolder(context, f),
                       );
                     },
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.only(top: 2, bottom: 110),
-                    itemCount: folderNames.length,
+                    itemCount: folders.length,
                     itemBuilder: (context, index) {
-                      final name = folderNames[index];
+                      final f = folders[index];
                       return _FolderListTile(
-                        name: name,
-                        items: folders[name]!,
-                        onTap: () => _openFolder(context, name),
+                        name: f.name,
+                        items: f.items,
+                        onTap: () => _openFolder(context, f),
                       );
                     },
                   ),
@@ -249,18 +215,105 @@ class _FoldersTabState extends State<FoldersTab> {
             onAction: lib.scanDevice,
           );
   }
+}
 
-  void _openFolder(BuildContext context, String folderName) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => FolderDetailScreen(
-          folderName: folderName,
-          source: FolderSource.folder,
+void _openFolder(BuildContext context, _VideoFolder folder) {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => FolderDetailScreen(
+        folderName: folder.name,
+        folderPath: folder.path,
+        source: FolderSource.folder,
+      ),
+    ),
+  );
+}
+
+/// A directory holding videos, directly or in any of its subfolders.
+class _VideoFolder {
+  final String path;
+  final String name;
+
+  /// Every video inside, recursively, newest first (the first is the cover).
+  final List<MediaItem> items;
+
+  const _VideoFolder(this.path, this.name, this.items);
+}
+
+/// Android storage volumes: internal storage and SD cards / USB drives.
+final _volumeRe = RegExp(
+  r'^(/storage/emulated/\d+|/storage/self/primary|'
+  r'/storage/(?!emulated(?:/|$)|self(?:/|$))[^/]+|/sdcard|/mnt/sdcard)(?=/|$)',
+);
+
+/// Top of the storage volume holding [dir]; its subfolders are the first
+/// level of the Folders tab. Paths outside a known volume (e.g. iOS) fall
+/// back to the parent directory, so the containing folder is shown on top.
+String _storageRoot(String dir) =>
+    _volumeRe.firstMatch(dir)?.group(1) ?? p.dirname(dir);
+
+String _folderLabel(String path) {
+  final m = _volumeRe.firstMatch(path);
+  if (m == null || m.group(1) != path) return p.basename(path);
+  return path.startsWith('/storage/') &&
+          !path.startsWith('/storage/emulated') &&
+          !path.startsWith('/storage/self')
+      ? 'SD card'
+      : 'Internal storage';
+}
+
+/// Groups [videos] into the folders directly inside [parent], or, when
+/// [parent] is null, the top-level folders of each storage volume. Each
+/// folder carries all videos beneath it, at any depth.
+List<_VideoFolder> _childFolders(List<MediaItem> videos, String? parent) {
+  final groups = <String, List<MediaItem>>{};
+  for (final v in videos) {
+    final dir = p.dirname(v.path);
+    final base = parent ?? _storageRoot(dir);
+    final String child;
+    if (dir == base) {
+      // Inside [parent] itself it is a video, not a folder. At the top level,
+      // videos stored loose on a volume get a folder for that volume.
+      if (parent != null) continue;
+      child = dir;
+    } else if (p.isWithin(base, dir)) {
+      child = p.join(base, p.split(p.relative(dir, from: base)).first);
+    } else {
+      continue;
+    }
+    groups.putIfAbsent(child, () => []).add(v);
+  }
+  return [
+    for (final e in groups.entries)
+      _VideoFolder(
+        e.key,
+        _folderLabel(e.key),
+        e.value..sort(
+          (a, b) => (b.lastModified ?? DateTime(0)).compareTo(
+            a.lastModified ?? DateTime(0),
+          ),
         ),
       ),
-    );
-  }
+  ];
+}
+
+/// Ascending comparison of two folders by [sort]'s field, then direction
+/// applied; ties fall back to the name so the order is stable.
+int _compareFolders(_VideoFolder a, _VideoFolder b, SortSpec sort) {
+  int byName() => compareNatural(a.name, b.name);
+  final ia = a.items, ib = b.items;
+  final int r = switch (sort.field) {
+    SortField.name => byName(),
+    // Lists are newest-first, so .first is the folder's latest video.
+    SortField.date => (ia.first.lastModified ?? DateTime(0)).compareTo(
+      ib.first.lastModified ?? DateTime(0),
+    ),
+    SortField.size => _folderBytes(ia).compareTo(_folderBytes(ib)),
+    SortField.count => ia.length.compareTo(ib.length),
+    SortField.duration => _folderDuration(ia).compareTo(_folderDuration(ib)),
+  };
+  return r != 0 ? sort.apply(r) : byName();
 }
 
 int _folderBytes(List<MediaItem> items) =>
@@ -479,11 +532,15 @@ enum FolderSource { folder, music, downloads }
 /// sort order, both remembered across folders.
 class FolderDetailScreen extends StatefulWidget {
   final String folderName;
+
+  /// Absolute directory path; required for [FolderSource.folder].
+  final String? folderPath;
   final FolderSource source;
 
   const FolderDetailScreen({
     super.key,
     required this.folderName,
+    this.folderPath,
     required this.source,
   });
 
@@ -539,13 +596,19 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
       case FolderSource.downloads:
         list = List.of(lib.downloads);
       case FolderSource.folder:
-        list = lib.videos.where((v) {
-          final parts = v.path.split('/');
-          final f = parts.length > 1 ? parts[parts.length - 2] : 'Videos';
-          return f == widget.folderName;
-        }).toList();
+        // Only videos directly in this folder; deeper ones sit in subfolders.
+        list = lib.videos
+            .where((v) => p.dirname(v.path) == widget.folderPath)
+            .toList();
     }
     return list..sort((a, b) => _compareVideos(a, b, _sort));
+  }
+
+  List<_VideoFolder> _subfolders(LibraryProvider lib) {
+    final path = widget.folderPath;
+    if (source != FolderSource.folder || path == null) return const [];
+    return _childFolders(lib.videos, path)
+      ..sort((a, b) => _compareFolders(a, b, _sort));
   }
 
   Widget _menu(
@@ -595,13 +658,16 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryProvider>();
     final items = _items(lib);
+    final subfolders = _subfolders(lib);
+    final nFolders = subfolders.length;
+    final count = nFolders + items.length;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.folderName),
         titleSpacing: 0,
         actions: [
-          if (items.isNotEmpty) ...[
+          if (count > 0) ...[
             SortButton(fields: _fields, current: _sort, onChanged: _setSort),
             IconButton(
               tooltip: _grid ? 'List view' : 'Grid view',
@@ -615,7 +681,7 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
         ],
       ),
       body: WaveBackground(
-        child: items.isEmpty
+        child: count == 0
             ? EmptyState(
                 icon: isMusic
                     ? Icons.music_note_rounded
@@ -650,8 +716,17 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
                   crossAxisSpacing: 14,
                   childAspectRatio: 1.15,
                 ),
-                itemCount: items.length,
-                itemBuilder: (context, index) {
+                itemCount: count,
+                itemBuilder: (context, i) {
+                  if (i < nFolders) {
+                    final f = subfolders[i];
+                    return _FolderGridTile(
+                      name: f.name,
+                      items: f.items,
+                      onTap: () => _openFolder(context, f),
+                    );
+                  }
+                  final index = i - nFolders;
                   final item = items[index];
                   return _VideoGridTile(
                     item: item,
@@ -662,8 +737,17 @@ class _FolderDetailScreenState extends State<FolderDetailScreen> {
               )
             : ListView.builder(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                itemCount: items.length,
-                itemBuilder: (context, index) {
+                itemCount: count,
+                itemBuilder: (context, i) {
+                  if (i < nFolders) {
+                    final f = subfolders[i];
+                    return _FolderListTile(
+                      name: f.name,
+                      items: f.items,
+                      onTap: () => _openFolder(context, f),
+                    );
+                  }
+                  final index = i - nFolders;
                   final item = items[index];
                   return MediaRow(
                     item: item,
